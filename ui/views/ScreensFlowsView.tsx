@@ -22,12 +22,33 @@ import {
   Code2,
   Eye,
   Layout,
+  Lock,
   Monitor,
   RefreshCw,
   Workflow,
 } from 'lucide-react';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardPanel } from '@/components/ui/card';
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Tabs, TabsList, TabsTab } from '@/components/ui/tabs';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { cn } from '@/lib/utils';
 import type { FeatureItem, PrototypePayload, ViewProps } from '../types';
-import { formatShortTime, getModuleColor, sidecarFetch, STATE_META } from '../utils';
+import {
+   type BadgeVariant,
+  formatShortTime,
+  getModuleColor,
+  sidecarFetch,
+  STATE_META,
+} from '../utils';
 
 type StateRole = 'initial' | 'active' | 'terminal' | 'dead_end';
 
@@ -60,31 +81,27 @@ const NODE_H = 66;
 
 const ROLE_STYLE: Record<
   StateRole,
-  { badge: string; border: string; badgeBg: string; badgeColor: string }
+  { badge: string; border: string; badgeVariant: BadgeVariant }
 > = {
   initial: {
     badge: '● 初始态',
-    border: 'var(--c-green)',
-    badgeBg: 'var(--c-green-bg)',
-    badgeColor: 'var(--c-green)',
+    border: '#10b981',
+    badgeVariant: 'success',
   },
   active: {
-    badge: '⚡ 流转态',
-    border: 'var(--accent)',
-    badgeBg: 'var(--c-sky-bg)',
-    badgeColor: 'var(--c-sky)',
+    badge: '流转态',
+    border: '#3b82f6',
+    badgeVariant: 'info',
   },
   terminal: {
     badge: '◉ 终态',
-    border: 'var(--c-orange)',
-    badgeBg: 'var(--c-orange-bg)',
-    badgeColor: 'var(--c-orange)',
+    border: '#f59e0b',
+    badgeVariant: 'warning',
   },
   dead_end: {
-    badge: '⚠️ 疑似死胡同',
-    border: 'var(--c-red)',
-    badgeBg: 'var(--c-red-bg)',
-    badgeColor: 'var(--c-red)',
+    badge: '疑似死胡同',
+    border: '#ef4444',
+    badgeVariant: 'error',
   },
 };
 
@@ -94,56 +111,38 @@ function DomainStateNode({ data }: NodeProps<Node<StateNodeData>>) {
 
   return (
     <div
-      className="rf-state-node"
+      className={cn(
+        'flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 bg-card px-3 py-2 text-card-foreground shadow-xs/5 transition-all',
+        data.role === 'dead_end' && 'border-dashed',
+        data.isHighlighted && 'ring-2 ring-amber-500/40',
+        data.isDimmed ? 'opacity-28' : 'opacity-100'
+      )}
       style={{
         width: NODE_W,
+        minHeight: NODE_H,
         borderColor: data.isHighlighted ? '#f59e0b' : rs.border,
-        borderStyle: data.role === 'dead_end' ? 'dashed' : 'solid',
-        boxShadow: data.isHighlighted
-          ? '0 0 0 3px rgba(245, 158, 11, 0.24), var(--shadow-md)'
-          : undefined,
-        opacity: data.isDimmed ? 0.28 : 1,
       }}
       title={data.warningText || data.label}
     >
-      <Handle id="t-left" type="target" position={Position.Left} style={{ ...hiddenHandle, top: '50%' }} />
-      <Handle id="t-left-bi" type="target" position={Position.Left} style={{ ...hiddenHandle, top: '34%' }} />
-      <Handle id="s-left-bi" type="source" position={Position.Left} style={{ ...hiddenHandle, top: '68%' }} />
+      <Handle id="t-left" position={Position.Left} style={{ ...hiddenHandle, top: '50%' }} type="target" />
+      <Handle id="t-left-bi" position={Position.Left} style={{ ...hiddenHandle, top: '34%' }} type="target" />
+      <Handle id="s-left-bi" position={Position.Left} style={{ ...hiddenHandle, top: '68%' }} type="source" />
 
-      <Handle id="s-right" type="source" position={Position.Right} style={{ ...hiddenHandle, top: '50%' }} />
-      <Handle id="s-right-up" type="source" position={Position.Right} style={{ ...hiddenHandle, top: '26%' }} />
-      <Handle id="s-right-bi" type="source" position={Position.Right} style={{ ...hiddenHandle, top: '34%' }} />
-      <Handle id="t-right-bi" type="target" position={Position.Right} style={{ ...hiddenHandle, top: '60%' }} />
-      <Handle id="s-right-low" type="source" position={Position.Right} style={{ ...hiddenHandle, top: '78%' }} />
+      <Handle id="s-right" position={Position.Right} style={{ ...hiddenHandle, top: '50%' }} type="source" />
+      <Handle id="s-right-up" position={Position.Right} style={{ ...hiddenHandle, top: '26%' }} type="source" />
+      <Handle id="s-right-bi" position={Position.Right} style={{ ...hiddenHandle, top: '34%' }} type="source" />
+      <Handle id="t-right-bi" position={Position.Right} style={{ ...hiddenHandle, top: '60%' }} type="target" />
+      <Handle id="s-right-low" position={Position.Right} style={{ ...hiddenHandle, top: '78%' }} type="source" />
 
-      <Handle id="s-top" type="source" position={Position.Top} style={{ ...hiddenHandle, left: '36%' }} />
-      <Handle id="t-top" type="target" position={Position.Top} style={{ ...hiddenHandle, left: '64%' }} />
-      <Handle id="s-bottom" type="source" position={Position.Bottom} style={{ ...hiddenHandle, left: '62%' }} />
-      <Handle id="t-bottom" type="target" position={Position.Bottom} style={{ ...hiddenHandle, left: '38%' }} />
+      <Handle id="s-top" position={Position.Top} style={{ ...hiddenHandle, left: '36%' }} type="source" />
+      <Handle id="t-top" position={Position.Top} style={{ ...hiddenHandle, left: '64%' }} type="target" />
+      <Handle id="s-bottom" position={Position.Bottom} style={{ ...hiddenHandle, left: '62%' }} type="source" />
+      <Handle id="t-bottom" position={Position.Bottom} style={{ ...hiddenHandle, left: '38%' }} type="target" />
 
-      <span
-        style={{
-          fontSize: 10.5,
-          fontWeight: 700,
-          padding: '1px 7px',
-          borderRadius: 999,
-          background: rs.badgeBg,
-          color: rs.badgeColor,
-        }}
-      >
+      <Badge size="sm" variant={rs.badgeVariant}>
         {rs.badge}
-      </span>
-      <div
-        className="mono"
-        style={{
-          fontWeight: 700,
-          fontSize: 13.5,
-          maxWidth: 156,
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap',
-        }}
-      >
+      </Badge>
+      <div className="max-w-[156px] truncate font-mono font-semibold text-xs">
         {data.label}
       </div>
     </div>
@@ -205,58 +204,42 @@ function StateTransitionEdge({
   }
 
   const stroke = data.isUnbacked
-    ? 'var(--c-red)'
+    ? '#ef4444'
     : data.isHighlighted
       ? '#f59e0b'
-      : 'var(--accent)';
+      : 'var(--rf-accent)';
 
   return (
     <>
       <BaseEdge
         id={id}
-        path={edgePath}
         markerEnd={markerEnd}
+        path={edgePath}
         style={{
           stroke,
-          strokeWidth: data.isHighlighted ? 2.6 : 1.85,
+          strokeWidth: data.isHighlighted ? 2.5 : 1.75,
           strokeDasharray: data.isUnbacked ? '5 4' : undefined,
           opacity: data.isDimmed ? 0.18 : 0.92,
         }}
       />
       <EdgeLabelRenderer>
         <div
+          className={cn(
+            'pointer-events-auto absolute inline-flex max-w-[265px] items-center gap-1 whitespace-nowrap rounded-lg border bg-card px-2 py-1 shadow-xs/5',
+            data.isUnbacked
+              ? 'border-destructive'
+              : data.isHighlighted
+                ? 'border-amber-500'
+                : 'border-border',
+            data.isDimmed ? 'opacity-25' : 'opacity-100'
+          )}
           style={{
-            position: 'absolute',
             transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
-            pointerEvents: 'all',
             zIndex: data.isHighlighted ? 20 : 10,
-            opacity: data.isDimmed ? 0.25 : 1,
-            background: 'var(--bg-panel)',
-            border: `1.5px solid ${
-              data.isUnbacked
-                ? 'var(--c-red)'
-                : data.isHighlighted
-                  ? '#f59e0b'
-                  : 'var(--border-strong)'
-            }`,
-            borderRadius: 8,
-            padding: '3px 8px',
-            boxShadow: 'var(--shadow-sm)',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 5,
-            maxWidth: 265,
-            whiteSpace: 'nowrap',
           }}
         >
           <span
-            style={{
-              fontSize: 11.5,
-              fontWeight: 600,
-              color: 'var(--fg)',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-            }}
+            className="truncate font-medium text-[11px] text-foreground"
             title={data.trigger}
           >
             {data.trigger}
@@ -266,60 +249,40 @@ function StateTransitionEdge({
             const st = STATE_META[f.state];
             const isSel = f.id === data.selectedFeatureId;
             return (
-              <button
+              <Badge
+                className={cn(
+                  'cursor-pointer font-mono',
+                  isSel && 'ring-1 ring-primary'
+                )}
                 key={f.id}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  data.onSelectFeature(f.id);
-                }}
-                className="mono"
-                style={{
-                  border: isSel ? '1.5px solid var(--accent)' : '1px solid transparent',
-                  cursor: 'pointer',
-                  padding: '1px 5px',
-                  borderRadius: 4,
-                  fontSize: 10.5,
-                  fontWeight: 700,
-                  background: st.bg,
-                  color: st.color,
-                }}
-                title={`${f.id}: ${f.title}（点击展开功能详情）`}
+                render={
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      data.onSelectFeature(f.id);
+                    }}
+                    title={`${f.id}: ${f.title}（点击查看功能详情）`}
+                    type="button"
+                  />
+                }
+                size="sm"
+                variant={st.badgeVariant}
               >
                 {f.id}
-              </button>
+              </Badge>
             );
           })}
 
           {data.missingFeatureIds.map((fid) => (
-            <span
-              key={fid}
-              className="mono"
-              style={{
-                padding: '1px 5px',
-                borderRadius: 4,
-                fontSize: 10.5,
-                fontWeight: 700,
-                background: 'var(--bg-subtle)',
-                color: 'var(--c-muted)',
-              }}
-            >
+            <Badge className="font-mono" key={fid} size="sm" variant="secondary">
               {fid}
-            </span>
+            </Badge>
           ))}
 
           {data.isUnbacked && (
-            <span
-              style={{
-                padding: '1px 5px',
-                borderRadius: 4,
-                fontSize: 10,
-                fontWeight: 700,
-                background: 'var(--c-red-bg)',
-                color: 'var(--c-red)',
-              }}
-            >
-              ⚠️无承接
-            </span>
+            <Badge size="sm" variant="error">
+              无承接
+            </Badge>
           )}
         </div>
       </EdgeLabelRenderer>
@@ -339,11 +302,21 @@ function estimateVisualWidth(text: string, featCount: number): number {
   return Math.min(265, w);
 }
 
+type ViewportPreset = '100%' | '1280px' | '480px' | '390px';
+
+const VIEWPORT_OPTIONS: { value: ViewportPreset; label: string }[] = [
+  { value: '100%', label: '自适应' },
+  { value: '1280px', label: '桌面 1280' },
+  { value: '480px', label: '窄栏 480' },
+  { value: '390px', label: '移动 390' },
+];
+
 export function ScreensFlowsView({
   project,
   selectedFeatureId,
   onSelectFeature,
   focusedScreenId,
+  theme = 'light',
 }: ViewProps) {
   const screenModules = useMemo(
     () => project.modules.filter((m) => m.kind === 'screen'),
@@ -353,7 +326,7 @@ export function ScreensFlowsView({
   const [selectedScreenId, setSelectedScreenId] = useState<string>(
     () => focusedScreenId || screenModules[0]?.id || ''
   );
-  const [protoWidth, setProtoWidth] = useState<'100%' | '1280px' | '768px' | '420px'>('100%');
+  const [protoWidth, setProtoWidth] = useState<ViewportPreset>('100%');
   const [showProtoSource, setShowProtoSource] = useState<boolean>(false);
   const [reloadNonce, setReloadNonce] = useState<number>(0);
   const [protoData, setProtoData] = useState<PrototypePayload | null>(null);
@@ -372,6 +345,7 @@ export function ScreensFlowsView({
     [screenModules, selectedScreenId]
   );
 
+  // Preserve exact Sidecar-compatible sidecarFetch('/api/prototype?...') + srcDoc logic!
   useEffect(() => {
     let cancelled = false;
     if (!activeScreen || !activeScreen.prototype) {
@@ -412,7 +386,6 @@ export function ScreensFlowsView({
     };
   }, [project.repo_root, project.etag, activeScreen?.id, activeScreen?.prototype, reloadNonce]);
 
-  // --- Flows / Statechart ---
   const featMap = useMemo(
     () => new Map(project.features.map((f) => [f.id, f])),
     [project.features]
@@ -678,7 +651,7 @@ export function ScreensFlowsView({
         focusedState && (fl.from_state === focusedState || fl.to_state === focusedState)
       );
       const isHighlighted = featHit || stateHit;
-      const stroke = isUnbacked ? '#dc2626' : isHighlighted ? '#f59e0b' : '#3b82f6';
+      const stroke = isUnbacked ? '#ef4444' : isHighlighted ? '#f59e0b' : '#3b82f6';
 
       return {
         id: fl.id,
@@ -730,556 +703,470 @@ export function ScreensFlowsView({
     onSelectFeature,
   ]);
 
+  const screenSelectItems = useMemo(
+    () =>
+      screenModules.map((scr) => ({
+        value: scr.id,
+        label: `${scr.id} · ${scr.title} (${scr.green_count}/${scr.active_count})`,
+      })),
+    [screenModules]
+  );
+
+  const sceneSelectItems = useMemo(
+    () =>
+      sceneSummaries.map((sc) => ({
+        value: sc.name,
+        label: `${sc.name} (${sc.stateCount} 状态 · ${sc.edgeCount} 变迁)`,
+      })),
+    [sceneSummaries]
+  );
+
   return (
-    <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div className="flex flex-col gap-3.5 p-3">
       {/* ================= PART 1: SCREENS & PROTOTYPE PREVIEW ================= */}
-      <section
-        style={{
-          background: 'var(--bg-panel)',
-          border: '1px solid var(--border)',
-          borderRadius: 12,
-          padding: 14,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 12,
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: 8,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Monitor size={16} color="var(--c-sky)" />
-            <span style={{ fontWeight: 800, fontSize: 13.5 }}>
-              界面契约与静态原型预览（Screens & Prototypes · {screenModules.length}）
+      <Card className="rounded-xl">
+        <CardPanel className="flex flex-col gap-3 p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Monitor className="size-4 text-info" />
+              <span className="font-semibold text-foreground text-sm">
+                界面契约与静态原型预览（Screens · {screenModules.length}）
+              </span>
+            </div>
+            <span className="text-muted-foreground text-xs">
+              支持 <code className="rounded bg-muted px-1 py-0.5 font-mono">.spec/prototypes/*.html</code> 沙箱隔离预览
             </span>
           </div>
-          <span style={{ fontSize: 12, color: 'var(--c-muted)' }}>
-            写正式业务代码前，可先在 <code className="mono">.spec/prototypes/*.html</code> 生成静态草图内嵌预览拍板
-          </span>
-        </div>
 
-        {screenModules.length === 0 ? (
-          <div
-            style={{
-              padding: '14px 16px',
-              borderRadius: 10,
-              background: 'var(--bg-subtle)',
-              color: 'var(--c-muted)',
-              fontSize: 12.5,
-              lineHeight: 1.6,
-            }}
-          >
-            当前项目未定义界面节点（<code className="mono">kind=screen</code>，纯 CLI 或后台模块可忽略）。若含窗口或页面，可通过{' '}
-            <code className="mono">
-              spec mod set S1 --kind screen --title "主界面" --layout "..." --prototype .spec/prototypes/s1.html
-            </code>{' '}
-            登记。
-          </div>
-        ) : (
-          <>
-            {/* Screen Switcher Pills */}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              {screenModules.map((scr) => {
-                const isSel = activeScreen?.id === scr.id;
-                return (
-                  <button
-                    key={scr.id}
-                    onClick={() => setSelectedScreenId(scr.id)}
-                    style={{
-                      textAlign: 'left',
-                      cursor: 'pointer',
-                      padding: '8px 12px',
-                      borderRadius: 10,
-                      border: `1.5px solid ${isSel ? 'var(--accent)' : 'var(--border)'}`,
-                      background: isSel ? 'var(--bg-panel)' : 'var(--bg-subtle)',
-                      boxShadow: isSel ? '0 0 0 2px rgba(37, 99, 235, 0.14)' : 'none',
-                      color: 'var(--fg)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
-                    }}
-                  >
-                    <Monitor size={14} color={isSel ? 'var(--accent)' : 'var(--c-muted)'} />
-                    <div>
-                      <div style={{ fontWeight: 700, fontSize: 12.5 }}>
-                        <span className="mono">{scr.id}</span> · {scr.title}
-                      </div>
-                      <div style={{ fontSize: 11, color: 'var(--c-muted)' }}>
-                        {scr.prototype
-                          ? scr.prototype_exists
-                            ? '🖼️ 原型已就绪'
-                            : '⏳ 原型待生成'
-                          : '仅布局说明'}
-                        {' · '}✅ {scr.green_count}/{scr.active_count}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
+          {screenModules.length === 0 ? (
+            <div className="rounded-lg border bg-muted/30 p-3.5 text-muted-foreground text-xs leading-relaxed">
+              当前项目未定义界面节点（<code className="font-mono">kind=screen</code>，纯 CLI 或后台模块可忽略）。若含窗口或页面，可通过{' '}
+              <code className="rounded bg-muted px-1 py-0.5 font-mono">
+                spec mod set S1 --kind screen --title "主界面" --layout "..." --prototype .spec/prototypes/s1.html
+              </code>{' '}
+              登记。
             </div>
-
-            {activeScreen && (
-              <div
-                style={{
-                  border: '1px solid var(--border)',
-                  borderRadius: 10,
-                  overflow: 'hidden',
-                  background: 'var(--bg-subtle)',
-                }}
-              >
-                {/* Screen Contract Metadata */}
-                <div
-                  style={{
-                    padding: '10px 14px',
-                    background: 'var(--bg-panel)',
-                    borderBottom: '1px solid var(--border)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 6,
-                  }}
-                >
-                  <div
-                    style={{
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: 8,
-                    }}
+          ) : (
+            <>
+              {/* Screen Selector: Tabs + Select for compact/many screens */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {screenModules.length <= 4 ? (
+                  <Tabs
+                    onValueChange={(val) => setSelectedScreenId(String(val))}
+                    value={activeScreen?.id || ''}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <span style={{ fontWeight: 700, fontSize: 13.5 }}>
-                        {activeScreen.id} · {activeScreen.title}
-                      </span>
-                      {activeScreen.responsibility && (
-                        <span style={{ fontSize: 12, color: 'var(--c-muted)' }}>
-                          — {activeScreen.responsibility}
+                    <TabsList className="flex-wrap" size="sm">
+                      {screenModules.map((scr) => (
+                        <TabsTab className="text-xs" key={scr.id} value={scr.id}>
+                          <span className="font-mono">{scr.id}</span>
+                          <span className="max-w-36 truncate">{scr.title}</span>
+                          <Badge
+                            className="font-mono"
+                            size="sm"
+                            variant={scr.prototype_exists ? 'success' : 'outline'}
+                          >
+                            {scr.green_count}/{scr.active_count}
+                          </Badge>
+                        </TabsTab>
+                      ))}
+                    </TabsList>
+                  </Tabs>
+                ) : (
+                  <Select
+                    items={screenSelectItems}
+                    onValueChange={(val) => {
+                      if (val) setSelectedScreenId(String(val));
+                    }}
+                    value={activeScreen?.id || ''}
+                  >
+                    <SelectTrigger className="w-auto min-w-52 max-w-full text-xs" size="sm">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {screenSelectItems.map((item) => (
+                        <SelectItem className="text-xs" key={item.value} value={item.value}>
+                          {item.label}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                )}
+
+                {activeScreen?.prototype && (
+                  <Badge
+                    className="max-w-full truncate font-mono"
+                    size="sm"
+                    variant={activeScreen.prototype_exists ? 'info' : 'outline'}
+                  >
+                    {activeScreen.prototype}
+                  </Badge>
+                )}
+              </div>
+
+              {activeScreen && (
+                <div className="overflow-hidden rounded-xl border bg-muted/20">
+                  {/* Screen Contract Metadata & Viewport Controls */}
+                  <div className="flex flex-col gap-2 border-b bg-card p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-foreground text-sm">
+                          {activeScreen.id} · {activeScreen.title}
                         </span>
-                      )}
-                      {activeScreen.blocking_questions.length > 0 && (
-                        <span
-                          className="state-badge"
-                          style={{ background: 'var(--c-amber-bg)', color: 'var(--c-amber)' }}
-                        >
-                          🟡 阻塞: {activeScreen.blocking_questions.join(', ')}
-                        </span>
+                        {activeScreen.responsibility && (
+                          <span className="text-muted-foreground text-xs">
+                            — {activeScreen.responsibility}
+                          </span>
+                        )}
+                        {activeScreen.blocking_questions.length > 0 && (
+                          <Badge size="sm" variant="warning">
+                            阻塞: {activeScreen.blocking_questions.join(', ')}
+                          </Badge>
+                        )}
+                      </div>
+
+                      {activeScreen.prototype && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <ToggleGroup
+                            onValueChange={(vals) => {
+                              if (vals.length > 0) {
+                                setShowProtoSource(false);
+                                setProtoWidth(vals[0] as ViewportPreset);
+                              }
+                            }}
+                            size="sm"
+                            value={showProtoSource ? [] : [protoWidth]}
+                            variant="outline"
+                          >
+                            {VIEWPORT_OPTIONS.map((opt) => (
+                              <ToggleGroupItem
+                                className="text-xs"
+                                key={opt.value}
+                                value={opt.value}
+                              >
+                                {opt.label}
+                              </ToggleGroupItem>
+                            ))}
+                          </ToggleGroup>
+
+                          <Button
+                            onClick={() => setShowProtoSource((v) => !v)}
+                            size="xs"
+                            variant={showProtoSource ? 'secondary' : 'outline'}
+                          >
+                            {showProtoSource ? (
+                              <Eye className="size-3.5" />
+                            ) : (
+                              <Code2 className="size-3.5" />
+                            )}
+                            {showProtoSource ? '返回预览' : 'HTML源码'}
+                          </Button>
+
+                          <Button
+                            aria-label="刷新原型文件"
+                            onClick={() => setReloadNonce((n) => n + 1)}
+                            size="icon-xs"
+                            title="刷新原型文件"
+                            variant="outline"
+                          >
+                            <RefreshCw className="size-3.5" />
+                          </Button>
+                        </div>
                       )}
                     </div>
 
-                    {activeScreen.prototype && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        {(['100%', '1280px', '768px', '420px'] as const).map((w) => (
-                          <button
-                            key={w}
-                            className={`btn-ghost ${protoWidth === w && !showProtoSource ? 'active' : ''}`}
-                            style={{ padding: '2px 8px', fontSize: 11 }}
-                            onClick={() => {
-                              setShowProtoSource(false);
-                              setProtoWidth(w);
-                            }}
-                          >
-                            {w === '100%' ? '自适应' : w}
-                          </button>
-                        ))}
-                        <button
-                          className={`btn-ghost ${showProtoSource ? 'active' : ''}`}
-                          style={{ padding: '2px 8px', fontSize: 11 }}
-                          onClick={() => setShowProtoSource((v) => !v)}
-                        >
-                          {showProtoSource ? <Eye size={12} /> : <Code2 size={12} />}
-                          {showProtoSource ? '返回预览' : 'HTML源码'}
-                        </button>
-                        <button
-                          className="btn-ghost"
-                          style={{ padding: '2px 8px', fontSize: 11 }}
-                          onClick={() => setReloadNonce((n) => n + 1)}
-                          title="刷新原型文件"
-                        >
-                          <RefreshCw size={12} />
-                        </button>
+                    {activeScreen.layout && (
+                      <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
+                        <Layout className="size-3.5 shrink-0 text-info" />
+                        <span>
+                          <strong className="font-medium text-foreground">空间分栏结构：</strong>
+                          {activeScreen.layout}
+                        </span>
+                      </div>
+                    )}
+
+                    {activeScreen.feature_ids.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <span className="text-muted-foreground">承载功能：</span>
+                        {activeScreen.feature_ids.map((fid) => {
+                          const ft = featMap.get(fid);
+                          if (!ft) return null;
+                          const st = STATE_META[ft.state];
+                          const isSel = selectedFeatureId === fid;
+                          return (
+                            <Badge
+                              className={cn(
+                                'cursor-pointer font-mono',
+                                isSel && 'ring-1 ring-primary'
+                              )}
+                              key={fid}
+                              render={
+                                <button
+                                  onClick={() => onSelectFeature(fid)}
+                                  type="button"
+                                />
+                              }
+                              size="sm"
+                              variant={st.badgeVariant}
+                            >
+                              {fid} · {ft.title}
+                            </Badge>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
 
-                  {activeScreen.layout && (
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        fontSize: 12,
-                        color: 'var(--fg-secondary)',
-                      }}
-                    >
-                      <Layout size={13} color="var(--accent)" />
-                      <span>
-                        <b>空间分栏结构：</b>
-                        {activeScreen.layout}
-                      </span>
+                  {/* Prototype Sandboxed Iframe / Source */}
+                  {!activeScreen.prototype ? (
+                    <div className="p-6 text-center text-muted-foreground text-xs">
+                      该界面尚未绑定静态原型草图路径（可通过{' '}
+                      <code className="rounded bg-muted px-1 py-0.5 font-mono">
+                        --prototype .spec/prototypes/{activeScreen.id.toLowerCase()}.html
+                      </code>{' '}
+                      关联）。
                     </div>
-                  )}
-
-                  {activeScreen.feature_ids.length > 0 && (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, fontSize: 11.5 }}>
-                      <span style={{ color: 'var(--c-muted)' }}>承载功能：</span>
-                      {activeScreen.feature_ids.map((fid) => {
-                        const ft = featMap.get(fid);
-                        if (!ft) return null;
-                        const st = STATE_META[ft.state];
-                        return (
-                          <button
-                            key={fid}
-                            className="mono"
-                            onClick={() => onSelectFeature(fid)}
-                            style={{
-                              cursor: 'pointer',
-                              border:
-                                selectedFeatureId === fid
-                                  ? '1.5px solid var(--accent)'
-                                  : '1px solid transparent',
-                              borderRadius: 4,
-                              padding: '1px 6px',
-                              fontSize: 11,
-                              fontWeight: 700,
-                              background: st.bg,
-                              color: st.color,
-                            }}
-                          >
-                            {fid} · {ft.title}
-                          </button>
-                        );
-                      })}
+                  ) : protoLoading && !protoData ? (
+                    <div className="p-8 text-center text-muted-foreground text-xs">
+                      正在读取静态原型草图…
+                    </div>
+                  ) : !protoData?.exists ? (
+                    <div className="p-6 text-center text-muted-foreground text-xs">
+                      原型文件 <code className="font-mono">{activeScreen.prototype}</code> 尚未在磁盘生成。
+                      {protoData?.error ? `（${protoData.error}）` : ''}
+                    </div>
+                  ) : showProtoSource ? (
+                    <pre className="m-0 max-h-[440px] overflow-auto bg-card p-3.5 font-mono text-[11.5px] text-foreground whitespace-pre-wrap">
+                      {protoData.content}
+                    </pre>
+                  ) : (
+                    <div className="flex flex-col items-center gap-2 p-3">
+                      <div
+                        className="h-[440px] max-w-full overflow-hidden rounded-lg border bg-white shadow-xs/5"
+                        style={{ width: protoWidth }}
+                      >
+                        <iframe
+                          className="block size-full border-0"
+                          key={`${activeScreen.id}-${protoData.updated_at}-${reloadNonce}`}
+                          sandbox="allow-scripts allow-forms"
+                          srcDoc={protoData.rendered_content || protoData.content}
+                          title={`原型预览: ${activeScreen.title}`}
+                        />
+                      </div>
+                      <div className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
+                        <Lock className="size-3" />
+                        <span>
+                          沙箱隔离预览：{protoData.path} · 更新于{' '}
+                          {formatShortTime(protoData.updated_at)}
+                        </span>
+                      </div>
                     </div>
                   )}
                 </div>
-
-                {/* Prototype Viewport */}
-                {!activeScreen.prototype ? (
-                  <div style={{ padding: 24, textAlign: 'center', color: 'var(--c-muted)', fontSize: 12 }}>
-                    该界面尚未绑定静态原型草图路径（可通过 <code className="mono">--prototype .spec/prototypes/{activeScreen.id.toLowerCase()}.html</code> 关联）。
-                  </div>
-                ) : protoLoading && !protoData ? (
-                  <div style={{ padding: 32, textAlign: 'center', color: 'var(--c-muted)' }}>
-                    正在读取静态原型草图...
-                  </div>
-                ) : !protoData?.exists ? (
-                  <div style={{ padding: 26, textAlign: 'center', color: 'var(--c-muted)', fontSize: 12.5 }}>
-                    原型文件 <code className="mono">{activeScreen.prototype}</code> 尚未在磁盘生成。
-                    {protoData?.error ? `（${protoData.error}）` : ''}
-                  </div>
-                ) : showProtoSource ? (
-                  <pre
-                    className="mono"
-                    style={{
-                      margin: 0,
-                      padding: 14,
-                      maxHeight: 440,
-                      overflow: 'auto',
-                      fontSize: 11.5,
-                      background: 'var(--bg-panel)',
-                      whiteSpace: 'pre-wrap',
-                    }}
-                  >
-                    {protoData.content}
-                  </pre>
-                ) : (
-                  <div style={{ padding: 12, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
-                    <div
-                      style={{
-                        width: protoWidth,
-                        maxWidth: '100%',
-                        height: 440,
-                        background: '#ffffff',
-                        borderRadius: 8,
-                        border: '1px solid var(--border-strong)',
-                        boxShadow: 'var(--shadow-sm)',
-                        overflow: 'hidden',
-                      }}
-                    >
-                      <iframe
-                        key={`${activeScreen.id}-${protoData.updated_at}-${reloadNonce}`}
-                        sandbox="allow-scripts allow-forms"
-                        srcDoc={protoData.rendered_content || protoData.content}
-                        title={`原型预览: ${activeScreen.title}`}
-                        style={{ width: '100%', height: '100%', border: 'none', display: 'block' }}
-                      />
-                    </div>
-                    <div className="mono" style={{ fontSize: 11, color: 'var(--c-muted)' }}>
-                      🔒 沙箱隔离预览：{protoData.path} · 更新于 {formatShortTime(protoData.updated_at)}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </>
-        )}
-      </section>
+              )}
+            </>
+          )}
+        </CardPanel>
+      </Card>
 
       {/* ================= PART 2: FLOWS & META-CONSTRAINTS ================= */}
-      <section
-        style={{
-          background: 'var(--bg-panel)',
-          border: '1px solid var(--border)',
-          borderRadius: 12,
-          padding: 14,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 12,
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: 8,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Workflow size={16} color="var(--accent)" />
-            <span style={{ fontWeight: 800, fontSize: 13.5 }}>
-              板块 2 · 业务闭环状态流转（Flows · {project.flows.length} 条变迁）
-            </span>
-          </div>
-
-          {project.flows.length > 0 && project.flow_warnings.length === 0 && (
-            <span
-              className="state-badge"
-              style={{ background: 'var(--c-green-bg)', color: 'var(--c-green)', padding: '3px 9px' }}
-            >
-              <CheckCircle2 size={12} />
-              元约束闭环检查通过（无死胡同孤岛态 · 全部变迁均有功能承接）
-            </span>
-          )}
-        </div>
-
-        {/* Meta-constraint warnings */}
-        {project.flow_warnings.length > 0 && (
-          <div
-            style={{
-              padding: '10px 13px',
-              borderRadius: 10,
-              background: 'var(--c-amber-bg)',
-              border: '1px solid var(--c-amber)',
-              color: 'var(--c-amber)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 6,
-              fontSize: 12,
-            }}
-          >
-            <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <AlertTriangle size={14} />
-              业务闭环元约束检查提示（{project.flow_warnings.length} 项）：
+      <Card className="rounded-xl">
+        <CardPanel className="flex flex-col gap-3 p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Workflow className="size-4 text-info" />
+              <span className="font-semibold text-foreground text-sm">
+                板块 2 · 业务闭环状态流转（Flows · {project.flows.length} 条变迁）
+              </span>
             </div>
-            {project.flow_warnings.map((w, idx) => (
-              <div
-                key={idx}
-                onClick={() => {
-                  if (w.scene) setActiveScene(w.scene);
-                  setFocusedState(w.state || null);
-                }}
-                style={{ cursor: 'pointer', lineHeight: 1.45 }}
-              >
-                • {w.message}
-              </div>
-            ))}
-          </div>
-        )}
 
-        {project.flows.length === 0 ? (
-          <div
-            style={{
-              padding: '14px 16px',
-              borderRadius: 10,
-              background: 'var(--bg-subtle)',
-              color: 'var(--c-muted)',
-              fontSize: 12.5,
-              lineHeight: 1.6,
-            }}
-          >
-            当前项目未录入状态变迁（无状态 CLI / 纯转换工具允许为空）。当存在「状态停留 + 事件触发切换」场景时，可通过{' '}
-            <code className="mono">
-              spec flow set FL1 --scene "核心场景" --from "待处理" --to "已完成" --when "执行动作" --features F1 --terminal
-            </code>{' '}
-            录入。
+            {project.flows.length > 0 && project.flow_warnings.length === 0 && (
+              <Badge size="sm" variant="success">
+                <CheckCircle2 className="size-3" />
+                元约束闭环检查通过
+              </Badge>
+            )}
           </div>
-        ) : (
-          <>
-            {/* Scene Switcher Cards */}
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 220px), 1fr))',
-                gap: 10,
-              }}
-            >
-              {sceneSummaries.map((sc) => {
-                const isAct = sc.name === currentScene;
-                const allGreen = sc.activeCount > 0 && sc.greenCount === sc.activeCount;
-                return (
+
+          {project.flow_warnings.length > 0 && (
+            <Alert className="py-2.5 text-xs" variant="warning">
+              <AlertTriangle />
+              <AlertTitle>
+                业务闭环元约束检查提示（{project.flow_warnings.length} 项，点击可定位场景状态）
+              </AlertTitle>
+              <AlertDescription className="gap-1 text-xs">
+                {project.flow_warnings.map((w, idx) => (
                   <button
-                    key={sc.name}
+                    className="cursor-pointer text-left hover:underline"
+                    key={idx}
                     onClick={() => {
-                      setActiveScene(sc.name);
-                      setFocusedState(null);
+                      if (w.scene) setActiveScene(w.scene);
+                      setFocusedState(w.state || null);
                     }}
-                    style={{
-                      textAlign: 'left',
-                      cursor: 'pointer',
-                      background: isAct ? 'var(--bg-panel)' : 'var(--bg-subtle)',
-                      border: `1.5px solid ${
-                        sc.warningCount > 0
-                          ? 'var(--c-amber)'
-                          : isAct
-                            ? 'var(--accent)'
-                            : 'var(--border)'
-                      }`,
-                      borderRadius: 10,
-                      padding: '9px 12px',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 6,
-                      color: 'var(--fg)',
-                    }}
+                    type="button"
                   >
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        gap: 6,
-                      }}
-                    >
-                      <span style={{ fontWeight: 700, fontSize: 13 }}>{sc.name}</span>
-                      {sc.warningCount > 0 ? (
-                        <span
-                          className="state-badge"
-                          style={{ background: 'var(--c-amber-bg)', color: 'var(--c-amber)' }}
-                        >
-                          ⚠️ {sc.warningCount} 告警
-                        </span>
-                      ) : allGreen ? (
-                        <span
-                          className="state-badge"
-                          style={{ background: 'var(--c-green-bg)', color: 'var(--c-green)' }}
-                        >
-                          ✅ {sc.greenCount}/{sc.activeCount} 已落地
-                        </span>
-                      ) : (
-                        <span
-                          className="state-badge"
-                          style={{ background: 'var(--c-sky-bg)', color: 'var(--c-sky)' }}
-                        >
-                          ⚡ {sc.greenCount}/{sc.activeCount} 推进中
-                        </span>
-                      )}
-                    </div>
-
-                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, fontSize: 11.5 }}>
-                      <span style={{ color: 'var(--c-muted)' }}>
-                        {sc.stateCount} 状态 · {sc.edgeCount} 变迁
-                      </span>
-                      {sc.modules.map((mod) => (
-                        <span key={mod} className="mod-pill" style={{ fontSize: 10.5, padding: '1px 6px' }}>
-                          <span
-                            style={{
-                              width: 6,
-                              height: 6,
-                              borderRadius: '50%',
-                              background: getModuleColor(mod),
-                            }}
-                          />
-                          {mod}
-                        </span>
-                      ))}
-                    </div>
+                    • {w.message}
                   </button>
-                );
-              })}
-            </div>
+                ))}
+              </AlertDescription>
+            </Alert>
+          )}
 
-            {/* Active Scene Summary Bar */}
-            <div
-              style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: 8,
-                fontSize: 12,
-              }}
-            >
-              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-                <span className="stat-chip" style={{ color: 'var(--c-green)' }}>
-                  ● 起点：{stateStats.initialStates.join(', ') || '—'}
-                </span>
-                <span className="stat-chip" style={{ color: 'var(--c-orange)' }}>
-                  ◉ 终态：{stateStats.terminalStates.join(', ') || '无（循环常驻）'}
-                </span>
+          {project.flows.length === 0 ? (
+            <div className="rounded-lg border bg-muted/30 p-3.5 text-muted-foreground text-xs leading-relaxed">
+              当前项目未录入状态变迁（无状态 CLI / 纯转换工具允许为空）。当存在「状态停留 + 事件触发切换」场景时，可通过{' '}
+              <code className="rounded bg-muted px-1 py-0.5 font-mono">
+                spec flow set FL1 --scene "核心场景" --from "待处理" --to "已完成" --when "执行动作" --features F1 --terminal
+              </code>{' '}
+              录入。
+            </div>
+          ) : (
+            <>
+              {/* Scene Selector Bar (Select + Scene Cards) */}
+              <div className="flex flex-col gap-2">
+                {sceneSummaries.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-muted-foreground text-xs">业务场景：</span>
+                    <Select
+                      items={sceneSelectItems}
+                      onValueChange={(val) => {
+                        if (val) {
+                          setActiveScene(String(val));
+                          setFocusedState(null);
+                        }
+                      }}
+                      value={currentScene}
+                    >
+                      <SelectTrigger className="w-auto min-w-44 max-w-full text-xs" size="sm">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectPopup>
+                        {sceneSelectItems.map((item) => (
+                          <SelectItem className="text-xs" key={item.value} value={item.value}>
+                            {item.label}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,210px),1fr))] gap-2">
+                  {sceneSummaries.map((sc) => {
+                    const isAct = sc.name === currentScene;
+                    const allGreen = sc.activeCount > 0 && sc.greenCount === sc.activeCount;
+                    return (
+                      <button
+                        className={cn(
+                          'flex cursor-pointer flex-col gap-1.5 rounded-xl border p-2.5 text-left text-xs transition-colors',
+                          isAct ? 'border-primary bg-card ring-1 ring-primary' : 'bg-muted/30 hover:bg-accent/40',
+                          sc.warningCount > 0 && !isAct && 'border-warning/60'
+                        )}
+                        key={sc.name}
+                        onClick={() => {
+                          setActiveScene(sc.name);
+                          setFocusedState(null);
+                        }}
+                        type="button"
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="truncate font-semibold text-foreground">{sc.name}</span>
+                          {sc.warningCount > 0 ? (
+                            <Badge size="sm" variant="warning">
+                              {sc.warningCount} 告警
+                            </Badge>
+                          ) : allGreen ? (
+                            <Badge size="sm" variant="success">
+                              {sc.greenCount}/{sc.activeCount}
+                            </Badge>
+                          ) : (
+                            <Badge size="sm" variant="info">
+                              {sc.greenCount}/{sc.activeCount}
+                            </Badge>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                          <span>
+                            {sc.stateCount} 状态 · {sc.edgeCount} 变迁
+                          </span>
+                          {sc.modules.map((mod) => (
+                            <Badge key={mod} size="sm" variant="secondary">
+                              <span
+                                className="size-1.5 rounded-full"
+                                style={{ backgroundColor: getModuleColor(mod) }}
+                              />
+                              {mod}
+                            </Badge>
+                          ))}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              {focusedState && (
-                <button className="btn-ghost" onClick={() => setFocusedState(null)}>
-                  取消聚焦状态 ({focusedState})
-                </button>
-              )}
-            </div>
 
-            {/* ReactFlow Statechart Canvas */}
-            <div
-              style={{
-                height: 410,
-                background: 'var(--bg-app)',
-                border: '1px solid var(--border)',
-                borderRadius: 10,
-                overflow: 'hidden',
-                position: 'relative',
-              }}
-            >
-              <ReactFlow
-                key={currentScene}
-                nodes={nodes}
-                edges={edges}
-                nodeTypes={stateNodeTypes}
-                edgeTypes={stateEdgeTypes}
-                onNodeClick={(_, node) =>
-                  setFocusedState((prev) => (prev === node.id ? null : node.id))
-                }
-                onPaneClick={() => setFocusedState(null)}
-                fitView
-                fitViewOptions={{ padding: 0.22 }}
-                minZoom={0.35}
-                maxZoom={1.6}
-                proOptions={{ hideAttribution: true }}
-              >
-                <Background gap={18} size={1} color="var(--border-strong)" />
-                <Controls showInteractive={false} />
-                <MiniMap
-                  pannable
-                  zoomable
-                  nodeStrokeWidth={2}
-                  nodeBorderRadius={6}
-                  maskColor="rgba(100, 116, 139, 0.14)"
-                  nodeColor={(n) => {
-                    const role = (n.data as StateNodeData)?.role;
-                    if (role === 'dead_end') return '#f87171';
-                    if (role === 'initial') return '#34d399';
-                    if (role === 'terminal') return '#fb923c';
-                    return '#60a5fa';
-                  }}
-                />
-              </ReactFlow>
-            </div>
-          </>
-        )}
-      </section>
+              {/* Active Scene Summary Badges */}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge size="sm" variant="success">
+                    ● 起点：{stateStats.initialStates.join(', ') || '—'}
+                  </Badge>
+                  <Badge size="sm" variant="warning">
+                    ◉ 终态：{stateStats.terminalStates.join(', ') || '无（循环常驻）'}
+                  </Badge>
+                </div>
+                {focusedState && (
+                  <Button
+                    onClick={() => setFocusedState(null)}
+                    size="xs"
+                    variant="outline"
+                  >
+                    取消聚焦状态 ({focusedState})
+                  </Button>
+                )}
+              </div>
+
+              {/* ReactFlow Statechart Canvas */}
+              <div className="relative h-[400px] overflow-hidden rounded-xl border bg-muted/20">
+                <ReactFlow
+                  colorMode={theme}
+                  edgeTypes={stateEdgeTypes}
+                  edges={edges}
+                  fitView
+                  fitViewOptions={{ padding: 0.22 }}
+                  key={currentScene}
+                  maxZoom={1.6}
+                  minZoom={0.35}
+                  nodeTypes={stateNodeTypes}
+                  nodes={nodes}
+                  onNodeClick={(_, node) =>
+                    setFocusedState((prev) => (prev === node.id ? null : node.id))
+                  }
+                  onPaneClick={() => setFocusedState(null)}
+                  proOptions={{ hideAttribution: true }}
+                >
+                  <Background color="var(--rf-grid)" gap={18} size={1} />
+                  <Controls showInteractive={false} />
+                  <MiniMap
+                    maskColor="rgba(100, 116, 139, 0.14)"
+                    nodeBorderRadius={6}
+                    nodeColor={(n) => {
+                      const role = (n.data as StateNodeData)?.role;
+                      if (role === 'dead_end') return '#ef4444';
+                      if (role === 'initial') return '#10b981';
+                      if (role === 'terminal') return '#f59e0b';
+                      return '#3b82f6';
+                    }}
+                    nodeStrokeWidth={2}
+                    pannable
+                    zoomable
+                  />
+                </ReactFlow>
+              </div>
+            </>
+          )}
+        </CardPanel>
+      </Card>
     </div>
   );
 }

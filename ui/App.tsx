@@ -1,16 +1,57 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FolderGit2, Moon, PanelRightOpen, Sun, Workflow } from 'lucide-react';
-import type { ProjectState, StateApiEnvelope } from './types';
-import { VIEW_REGISTRY } from './viewRegistry';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  FolderGit2,
+  GitCommitHorizontal,
+  Lock,
+  Moon,
+  PanelRightOpen,
+  Sun,
+  Workflow,
+  X,
+} from 'lucide-react';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  Card,
+  CardDescription,
+  CardHeader,
+  CardPanel,
+  CardTitle,
+} from '@/components/ui/card';
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Tabs, TabsList, TabsTab } from '@/components/ui/tabs';
+import {
+  Tooltip,
+  TooltipPopup,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { DetailDrawer } from './components/DetailDrawer';
+import type { ProjectState, StateApiEnvelope } from './types';
 import { sidecarFetch } from './utils';
+import { VIEW_REGISTRY } from './viewRegistry';
+
+const AUTO_REPO_VALUE = '__auto__';
 
 function detectHostTheme(): 'light' | 'dark' | null {
   try {
-    const raw = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
-    if (!raw) return null;
+    // CRITICAL: Read ONLY the inline `style` attribute on `<html>` injected by Antigravity host.
+    // Never read `getComputedStyle(document.documentElement)` directly because Coss UI defines
+    // `--background` on `:root` and `.dark` in app.css!
+    const inlineBg = document.documentElement.style.getPropertyValue('--background').trim();
+    if (!inlineBg) return null;
     const probe = document.createElement('span');
-    probe.style.cssText = 'position:absolute;visibility:hidden;color:var(--background)';
+    probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;';
+    probe.style.color = inlineBg;
     document.documentElement.appendChild(probe);
     const computed = getComputedStyle(probe).color;
     probe.remove();
@@ -55,23 +96,59 @@ export function App() {
     detectHostTheme() ||
     (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
   );
+  const [isNarrowViewport, setIsNarrowViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 860 : false
+  );
 
   const etagRef = useRef<string>('');
   const theme = manualTheme || hostTheme;
 
   useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
 
   useEffect(() => {
-    const sync = () => {
+    const syncHost = () => {
       const detected = detectHostTheme();
-      if (detected) setHostTheme(detected);
+      if (detected) {
+        setHostTheme(detected);
+      } else if (window.matchMedia) {
+        setHostTheme(
+          window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+        );
+      }
     };
-    sync();
-    const obs = new MutationObserver(sync);
-    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class'] });
-    return () => obs.disconnect();
+    syncHost();
+
+    // Observe ONLY `style` (never `class`) so toggling `.dark` on `<html>` never loops!
+    const obs = new MutationObserver(syncHost);
+    obs.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['style'],
+    });
+
+    const mql = window.matchMedia?.('(prefers-color-scheme: dark)');
+    const onSchemeChange = () => {
+      if (!detectHostTheme() && mql) {
+        setHostTheme(mql.matches ? 'dark' : 'light');
+      }
+    };
+    mql?.addEventListener?.('change', onSchemeChange);
+
+    return () => {
+      obs.disconnect();
+      mql?.removeEventListener?.('change', onSchemeChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    const mql = window.matchMedia?.('(max-width: 860px)');
+    if (!mql) return;
+    const update = () => setIsNarrowViewport(mql.matches);
+    update();
+    mql.addEventListener?.('change', update);
+    return () => mql.removeEventListener?.('change', update);
   }, []);
 
   useEffect(() => {
@@ -190,67 +267,69 @@ export function App() {
   const ActiveViewComponent = activeView.component;
 
   if (isEmptyWorkspace) {
+    const emptyRepoItems = [
+      { value: AUTO_REPO_VALUE, label: '选择已有 Spec 项目…' },
+      ...availableRepos.map((r) => ({
+        value: r,
+        label: formatRepoShortLabel(r),
+      })),
+    ];
+
     return (
-      <div style={{ padding: 36, display: 'flex', justifyContent: 'center' }}>
-        <div
-          style={{
-            maxWidth: 520,
-            background: 'var(--bg-panel)',
-            border: '1px solid var(--border)',
-            borderRadius: 14,
-            padding: 28,
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            textAlign: 'center',
-            gap: 12,
-          }}
-        >
-          <Workflow size={30} color="var(--accent)" />
-          <div style={{ fontWeight: 700, fontSize: 15 }}>当前会话尚未创建 Spec 1.0 产品图谱</div>
-          <div style={{ fontSize: 12.5, color: 'var(--c-muted)', lineHeight: 1.65 }}>
-            在左侧对话中输入 <code className="mono">/spec &lt;你的产品想法或改动&gt;</code>，Agent
-            会自动初始化状态库、锁定产品总纲与两层功能模块树，并实时点亮右侧三视图工作台。
-          </div>
-          {availableRepos.length > 0 && (
-            <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontSize: 12, color: 'var(--c-muted)' }}>或切换查看已有项目：</span>
-              <select
-                value={selectedRepo}
-                onChange={(e) => setSelectedRepo(e.target.value)}
-                style={{
-                  borderRadius: 8,
-                  border: '1px solid var(--border)',
-                  background: 'var(--bg-subtle)',
-                  color: 'var(--fg)',
-                  padding: '4px 8px',
-                  fontSize: 12,
-                }}
-              >
-                <option value="">选择项目…</option>
-                {availableRepos.map((r) => (
-                  <option key={r} value={r}>
-                    {formatRepoShortLabel(r)}
-                  </option>
-                ))}
-              </select>
+      <div className="flex min-h-screen items-center justify-center p-4">
+        <Card className="w-full max-w-md">
+          <CardHeader className="items-center text-center">
+            <div className="mb-1 flex size-9 items-center justify-center rounded-lg border bg-muted/60 text-foreground">
+              <Workflow className="size-4.5" />
             </div>
+            <CardTitle className="text-base">
+              当前会话尚未初始化 Spec 1.0 产品图谱
+            </CardTitle>
+            <CardDescription className="text-xs leading-relaxed">
+              在左侧对话中输入 <code className="rounded bg-muted px-1.5 py-0.5 font-mono">/spec &lt;产品目标或需求&gt;</code>
+              ，Agent 会初始化状态库、锁定总纲与两层功能树，并实时点亮工作台。
+            </CardDescription>
+          </CardHeader>
+
+          {availableRepos.length > 0 && (
+            <CardPanel className="flex flex-col gap-2 border-t pt-4">
+              <span className="text-muted-foreground text-xs">或切换查看已有项目：</span>
+              <Select
+                items={emptyRepoItems}
+                onValueChange={(val) =>
+                  setSelectedRepo(!val || val === AUTO_REPO_VALUE ? '' : String(val))
+                }
+                value={selectedRepo || AUTO_REPO_VALUE}
+              >
+                <SelectTrigger className="font-mono text-xs" size="sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectPopup>
+                  {emptyRepoItems.map((item) => (
+                    <SelectItem className="font-mono text-xs" key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </CardPanel>
           )}
-        </div>
+        </Card>
       </div>
     );
   }
 
   if (!project) {
     return (
-      <div style={{ padding: 48, textAlign: 'center', color: 'var(--c-muted)' }}>
-        正在连接本地 Spec 1.0 状态引擎...
+      <div className="flex h-screen items-center justify-center text-muted-foreground text-xs">
+        正在连接本地 Spec 1.0 状态引擎…
       </div>
     );
   }
 
   const s = project.summary;
   const showDrawer = Boolean(selectedFeature && !drawerCollapsed);
+
   const repoOptions = (() => {
     const out: string[] = [];
     const seen = new Set<string>();
@@ -265,221 +344,317 @@ export function App() {
     return out;
   })();
 
+  const repoSelectItems = [
+    {
+      value: AUTO_REPO_VALUE,
+      label: `自动跟随 (${formatRepoShortLabel(project.repo_root)})`,
+    },
+    ...repoOptions.map((r) => ({
+      value: r,
+      label: formatRepoShortLabel(r),
+    })),
+  ];
+
+  const waveSelectItems = project.git?.enabled
+    ? [
+        { value: 'all', label: `全部波次 (${project.features.length})` },
+        {
+          value: 'current',
+          label: `本波未存档 (${project.git.uncommitted_feature_ids.length})`,
+        },
+        ...project.git.commits.map((c) => {
+          const shortTitle = c.subject.length > 14 ? `${c.subject.slice(0, 14)}…` : c.subject;
+          return {
+            value: `commit:${c.index}`,
+            label: `#${c.index} (+${c.added_feature_ids.length}) · ${shortTitle}`,
+          };
+        }),
+      ]
+    : [];
+
   return (
-    <div className="app-shell">
-      {/* Top Header */}
-      <header className="topbar">
-        <div className="brand-row">
-          <span
-            className={`live-indicator ${liveConnected ? '' : 'offline'}`}
-            title={liveConnected ? '实时同步中' : '连接已断开'}
-          />
-          <span style={{ fontWeight: 800, fontSize: 14.5, letterSpacing: '-0.01em' }}>
-            Spec 1.0 工作台
-          </span>
+    <TooltipProvider>
+      <div className="flex h-screen min-w-0 flex-col overflow-hidden bg-background">
+        {/* Top Compact Workbench Header */}
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b bg-card px-3 py-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span
+                    className={`inline-block size-2 shrink-0 rounded-full ${
+                      liveConnected
+                        ? 'bg-emerald-500 ring-3 ring-emerald-500/20'
+                        : 'bg-red-500'
+                    }`}
+                  />
+                }
+              />
+              <TooltipPopup>
+                {liveConnected ? '状态引擎实时同步中' : '状态引擎连接已断开'}
+              </TooltipPopup>
+            </Tooltip>
 
-          {repoOptions.length > 1 ? (
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              <FolderGit2 size={13} color="var(--c-muted)" />
-              <select
-                value={selectedRepo}
-                onChange={(e) => setSelectedRepo(e.target.value)}
-                title={`当前目录：${project.repo_root}（可切换项目或保持自动跟随当前对话）`}
-                className="mono"
-                style={{
-                  borderRadius: 6,
-                  border: '1px solid var(--border)',
-                  background: 'var(--bg-subtle)',
-                  color: 'var(--fg-secondary)',
-                  fontSize: 11.5,
-                  padding: '2px 7px',
-                  cursor: 'pointer',
-                  maxWidth: 220,
-                }}
+            <span className="shrink-0 font-semibold text-foreground text-sm tracking-tight">
+              Spec 1.0 工作台
+            </span>
+
+            {repoOptions.length > 1 ? (
+              <div className="flex min-w-0 items-center gap-1.5">
+                <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground" />
+                <Select
+                  items={repoSelectItems}
+                  onValueChange={(val) =>
+                    setSelectedRepo(!val || val === AUTO_REPO_VALUE ? '' : String(val))
+                  }
+                  value={selectedRepo || AUTO_REPO_VALUE}
+                >
+                  <SelectTrigger
+                    className="w-auto min-w-0 max-w-[200px] font-mono text-xs"
+                    size="sm"
+                    title={`当前目录：${project.repo_root}`}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {repoSelectItems.map((item) => (
+                      <SelectItem
+                        className="font-mono text-xs"
+                        key={item.value}
+                        value={item.value}
+                      >
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </div>
+            ) : (
+              <Badge
+                className="max-w-[180px] truncate font-mono"
+                size="sm"
+                title={project.repo_root}
+                variant="outline"
               >
-                <option value="">
-                  🔄 自动跟随 ({formatRepoShortLabel(project.repo_root)})
-                </option>
-                {repoOptions.map((r) => (
-                  <option key={r} value={r}>
-                    📂 {formatRepoShortLabel(r)}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : (
-            <span className="repo-pill mono" title={project.repo_root}>
-              {formatRepoShortLabel(project.repo_root)}
-            </span>
-          )}
-        </div>
+                <FolderGit2 className="size-3" />
+                {formatRepoShortLabel(project.repo_root)}
+              </Badge>
+            )}
 
-        <div className="stat-chips">
-          <span className="stat-chip">本波必做 {s.active_total}</span>
-          <span className="stat-chip" style={{ color: 'var(--c-green)' }}>
-            ✅ 已落地 {s.green}
-          </span>
-          {s.question > 0 && (
-            <span className="stat-chip" style={{ color: 'var(--c-amber)' }}>
-              🟡 待拍板 {s.question}
-            </span>
-          )}
-          {s.waiting > 0 && <span className="stat-chip">🔒 等前置 {s.waiting}</span>}
-          {s.ready > 0 && (
-            <span className="stat-chip" style={{ color: 'var(--c-indigo)' }}>
-              🎯 就绪 {s.ready}
-            </span>
-          )}
-          {s.stale > 0 && (
-            <span className="stat-chip" style={{ color: 'var(--c-orange)' }}>
-              🟠 需重验 {s.stale}
-            </span>
-          )}
-          {s.failed > 0 && (
-            <span className="stat-chip" style={{ color: 'var(--c-red)' }}>
-              🔴 失败 {s.failed}
-            </span>
-          )}
-          {s.later > 0 && (
-            <span className="stat-chip" style={{ color: 'var(--c-sky)' }}>
-              ⏳ 后续 {s.later}
-            </span>
-          )}
-
-          {project.git?.enabled && (
-            <>
-              <select
-                value={waveFilter}
-                onChange={(e) => setWaveFilter(e.target.value)}
-                title="按本次未归档波次或历史 Git 存档筛选功能节点"
-                style={{
-                  borderRadius: 999,
-                  border: `1px solid ${waveFilter !== 'all' ? 'var(--accent)' : 'var(--border)'}`,
-                  background: waveFilter !== 'all' ? 'var(--bg-subtle)' : 'var(--bg-panel)',
-                  color: 'var(--fg)',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  padding: '4px 10px',
-                  cursor: 'pointer',
-                  maxWidth: 230,
-                }}
-              >
-                <option value="all">🌐 全部波次 ({project.features.length})</option>
-                <option value="current">
-                  🆕 本波未存档 ({project.git.uncommitted_feature_ids.length})
-                </option>
-                {project.git.commits.map((c) => {
-                  const shortTitle =
-                    c.subject.length > 14 ? `${c.subject.slice(0, 14)}…` : c.subject;
-                  return (
-                    <option key={c.short_sha} value={`commit:${c.index}`}>
-                      #{c.index} 存档 (+{c.added_feature_ids.length} 项) · {shortTitle}
-                    </option>
-                  );
-                })}
-              </select>
-
-              <button
-                className={`btn-ghost ${activeView.id === 'kanban_ledger' ? 'active' : ''}`}
-                onClick={() => setActiveViewId('kanban_ledger')}
-                title="点击查看推进看板与 Git 波次存档决策账本"
-              >
-                📦 Git 存档 {project.git.total_commits} 次
-                {project.git.dirty_count > 0 && (
-                  <span style={{ color: 'var(--c-amber)', fontSize: 11, fontWeight: 700 }}>
-                    · 待存档
-                  </span>
-                )}
-              </button>
-            </>
-          )}
-
-          <button
-            className="btn-ghost"
-            onClick={() => setManualTheme(theme === 'dark' ? 'light' : 'dark')}
-            title="切换深浅色主题"
-          >
-            {theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
-          </button>
-        </div>
-      </header>
-
-      {/* View Switcher Bar (3 Core Views) */}
-      <nav className="subbar">
-        <div className="view-tabs">
-          {VIEW_REGISTRY.map((v) => (
-            <button
-              key={v.id}
-              onClick={() => setActiveViewId(v.id)}
-              className={`view-tab ${activeView.id === v.id ? 'active' : ''}`}
-            >
-              {v.label}
-            </button>
-          ))}
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          {waveFilter !== 'all' && (
-            <button
-              className="btn-ghost active"
-              style={{ padding: '2px 9px', fontSize: 11.5 }}
-              onClick={() => setWaveFilter('all')}
-            >
-              正在筛选波次（{visibleFeatures.length}/{project.features.length} 项）· ✕ 显示全部
-            </button>
-          )}
-          <span style={{ fontSize: 12, color: 'var(--c-muted)' }}>{activeView.subtitle}</span>
-        </div>
-      </nav>
-
-      {/* Blocking Questions Banner */}
-      {project.open_questions.length > 0 && (
-        <div className="q-alert">
-          <div style={{ fontWeight: 700 }}>
-            ⏳ 存在 {project.open_questions.length} 个未决问题（业务源码写入已暂停，请在左侧对话点选拍板）：
+            {project.is_legacy && (
+              <Badge size="sm" variant="secondary">
+                只读兼容
+              </Badge>
+            )}
           </div>
-          {project.open_questions.map((q) => (
-            <div key={q.id}>
-              <b className="mono">[{q.id}]</b>（阻塞 {q.blocks.join(', ') || '全局'}）：{q.ask}
-            </div>
-          ))}
-        </div>
-      )}
 
-      {/* Main Content + Collapsible Detail Drawer */}
-      <div className="workspace">
-        <main className="canvas-pane">
-          <ActiveViewComponent
-            project={project}
-            visibleFeatures={visibleFeatures}
-            selectedFeatureId={selectedFeatureId}
-            onSelectFeature={handleSelectFeature}
-            focusedScreenId={focusedScreenId}
-            onJumpToScreen={handleJumpToScreen}
-            onJumpToBlueprint={() => setActiveViewId('blueprint')}
-          />
-        </main>
+          {/* Right Status Badges & Controls */}
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <Badge
+              size="sm"
+              title={project.can_code ? '允许业务代码写入' : project.code_block_reason || '门禁暂停中'}
+              variant={project.can_code ? 'success' : 'warning'}
+            >
+              {project.can_code ? (
+                <CheckCircle2 className="size-3" />
+              ) : (
+                <Lock className="size-3" />
+              )}
+              {project.can_code ? '可编码' : '门禁待拍板'}
+            </Badge>
 
-        {selectedFeature && drawerCollapsed && (
-          <button
-            className="btn-ghost drawer-reopen-btn"
-            onClick={() => setDrawerCollapsed(false)}
-            title="展开右侧功能详情栏"
+            {project.can_commit && (
+              <Badge size="sm" variant="success">
+                可归档
+              </Badge>
+            )}
+
+            <Badge className="font-mono" size="sm" variant="outline">
+              必做 {s.green}/{s.active_total}
+            </Badge>
+
+            {s.question > 0 && (
+              <Badge size="sm" variant="warning">
+                待拍板 {s.question}
+              </Badge>
+            )}
+            {s.ready > 0 && (
+              <Badge size="sm" variant="info">
+                就绪 {s.ready}
+              </Badge>
+            )}
+            {s.stale > 0 && (
+              <Badge size="sm" variant="warning">
+                重验 {s.stale}
+              </Badge>
+            )}
+            {s.failed > 0 && (
+              <Badge size="sm" variant="error">
+                失败 {s.failed}
+              </Badge>
+            )}
+            {s.later > 0 && (
+              <Badge size="sm" variant="secondary">
+                后续 {s.later}
+              </Badge>
+            )}
+
+            {project.git?.enabled && (
+              <>
+                <Select
+                  items={waveSelectItems}
+                  onValueChange={(val) => setWaveFilter(val ? String(val) : 'all')}
+                  value={waveFilter}
+                >
+                  <SelectTrigger
+                    className="w-auto min-w-0 max-w-[186px] text-xs"
+                    size="sm"
+                    title="按本次未归档波次或历史 Git 存档筛选功能节点"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {waveSelectItems.map((item) => (
+                      <SelectItem className="text-xs" key={item.value} value={item.value}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+
+                <Button
+                  onClick={() => setActiveViewId('kanban_ledger')}
+                  size="xs"
+                  title="查看推进看板与 Git 波次存档账本"
+                  variant={activeView.id === 'kanban_ledger' ? 'secondary' : 'outline'}
+                >
+                  <GitCommitHorizontal className="size-3.5" />
+                  存档 {project.git.total_commits}
+                  {project.git.dirty_count > 0 && (
+                    <span className="text-warning-foreground">·待存</span>
+                  )}
+                </Button>
+              </>
+            )}
+
+            {selectedFeature && drawerCollapsed && (
+              <Button
+                onClick={() => setDrawerCollapsed(false)}
+                size="xs"
+                title="展开功能详情检查器"
+                variant="outline"
+              >
+                <PanelRightOpen className="size-3.5" />
+                {selectedFeature.id}
+              </Button>
+            )}
+
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    aria-label="切换深浅色主题"
+                    onClick={() => setManualTheme(theme === 'dark' ? 'light' : 'dark')}
+                    size="icon-xs"
+                    variant="ghost"
+                  />
+                }
+              >
+                {theme === 'dark' ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
+              </TooltipTrigger>
+              <TooltipPopup>
+                {theme === 'dark' ? '切换为亮色主题' : '切换为暗色主题'}
+              </TooltipPopup>
+            </Tooltip>
+          </div>
+        </header>
+
+        {/* 3-View Navigation Subbar */}
+        <nav className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/25 px-3 py-1.5">
+          <Tabs
+            onValueChange={(val) => setActiveViewId(String(val))}
+            value={activeView.id}
           >
-            <PanelRightOpen size={14} />
-            展开 {selectedFeature.id} 详情
-          </button>
+            <TabsList className="max-w-full flex-wrap" size="sm">
+              {VIEW_REGISTRY.map((v) => {
+                const Icon = v.icon;
+                return (
+                  <TabsTab className="text-xs" key={v.id} value={v.id}>
+                    <Icon className="size-3.5" />
+                    {v.label}
+                  </TabsTab>
+                );
+              })}
+            </TabsList>
+          </Tabs>
+
+          <div className="flex min-w-0 items-center gap-2">
+            {waveFilter !== 'all' && (
+              <Button
+                onClick={() => setWaveFilter('all')}
+                size="xs"
+                variant="outline"
+              >
+                波次筛选 ({visibleFeatures.length}/{project.features.length})
+                <X className="size-3" />
+              </Button>
+            )}
+            <span className="hidden truncate text-muted-foreground text-xs lg:inline">
+              {activeView.subtitle}
+            </span>
+          </div>
+        </nav>
+
+        {/* Open Blocking Questions Global Banner */}
+        {project.open_questions.length > 0 && (
+          <div className="shrink-0 px-3 pt-2.5">
+            <Alert className="py-2 text-xs" variant="warning">
+              <AlertTriangle />
+              <AlertTitle>
+                存在 {project.open_questions.length} 个未决问题（业务源码写入已暂停，请在对话中拍板）
+              </AlertTitle>
+              <AlertDescription className="gap-1 text-xs">
+                {project.open_questions.map((q) => (
+                  <div key={q.id}>
+                    <span className="font-mono font-semibold">[{q.id}]</span>（阻塞{' '}
+                    {q.blocks.join(', ') || '全局'}）：{q.ask}
+                  </div>
+                ))}
+              </AlertDescription>
+            </Alert>
+          </div>
         )}
 
-        {showDrawer && selectedFeature && (
-          <DetailDrawer
-            project={project}
-            feature={selectedFeature}
-            onSelectFeature={handleSelectFeature}
-            onJumpToScreen={handleJumpToScreen}
-            onCollapse={() => setDrawerCollapsed(true)}
-          />
-        )}
+        {/* Main Workspace + Responsive Detail Inspector */}
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+          <main className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
+            <ActiveViewComponent
+              focusedScreenId={focusedScreenId}
+              onJumpToBlueprint={() => setActiveViewId('blueprint')}
+              onJumpToScreen={handleJumpToScreen}
+              onSelectFeature={handleSelectFeature}
+              onWaveFilterChange={setWaveFilter}
+              project={project}
+              selectedFeatureId={selectedFeatureId}
+              theme={theme}
+              visibleFeatures={visibleFeatures}
+              waveFilter={waveFilter}
+            />
+          </main>
+
+          {selectedFeature && (
+            <DetailDrawer
+              feature={selectedFeature}
+              isSheet={isNarrowViewport}
+              onCollapse={() => setDrawerCollapsed(true)}
+              onJumpToScreen={handleJumpToScreen}
+              onSelectFeature={handleSelectFeature}
+              open={showDrawer}
+              project={project}
+            />
+          )}
+        </div>
       </div>
-    </div>
+    </TooltipProvider>
   );
 }

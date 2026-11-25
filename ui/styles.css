@@ -1,412 +1,201 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: var(--ui-font-sans);
+  --font-heading: var(--ui-font-heading);
+  --font-mono: var(--ui-font-mono);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
+
 :root {
-  --bg-app: #f4f6f9;
-  --bg-panel: #ffffff;
-  --bg-subtle: #f1f5f9;
-  --bg-hover: #e8eef5;
-  --border: #e2e8f0;
-  --border-strong: #cbd5e1;
-  --fg: #0f172a;
-  --fg-secondary: #334155;
-  --c-muted: #64748b;
-  --accent: #2563eb;
-  --accent-fg: #ffffff;
+  --ui-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
+  --ui-font-heading: var(--ui-font-sans);
+  --ui-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  --c-green: #059669;
-  --c-green-bg: rgba(16, 185, 129, 0.12);
-  --c-green-border: rgba(16, 185, 129, 0.45);
-  --c-indigo: #4f46e5;
-  --c-indigo-bg: rgba(79, 70, 229, 0.12);
-  --c-sky: #0284c7;
-  --c-sky-bg: rgba(2, 132, 199, 0.13);
-  --c-amber: #d97706;
-  --c-amber-bg: rgba(245, 158, 11, 0.14);
-  --c-orange: #ea580c;
-  --c-orange-bg: rgba(249, 115, 22, 0.14);
-  --c-red: #dc2626;
-  --c-red-bg: rgba(239, 68, 68, 0.14);
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
-  --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08);
-}
+  /* Official @coss/style light tokens */
+  --accent: --alpha(var(--color-black) / 4%);
+  --accent-foreground: var(--color-neutral-800);
+  --background: var(--color-white);
+  --border: --alpha(var(--color-black) / 8%);
+  --card: var(--color-white);
+  --card-foreground: var(--color-neutral-800);
+  --destructive: var(--color-red-500);
+  --destructive-foreground: var(--color-red-700);
+  --foreground: var(--color-neutral-800);
+  --info: var(--color-blue-500);
+  --info-foreground: var(--color-blue-700);
+  --input: --alpha(var(--color-black) / 10%);
+  --muted: --alpha(var(--color-black) / 4%);
+  --muted-foreground: color-mix(in srgb, var(--color-neutral-500) 90%, var(--color-black));
+  --popover: var(--color-white);
+  --popover-foreground: var(--color-neutral-800);
+  --primary: var(--color-neutral-800);
+  --primary-foreground: var(--color-neutral-50);
+  --ring: var(--color-neutral-400);
+  --secondary: --alpha(var(--color-black) / 4%);
+  --secondary-foreground: var(--color-neutral-800);
+  --success: var(--color-emerald-500);
+  --success-foreground: var(--color-emerald-700);
+  --warning: var(--color-amber-500);
+  --warning-foreground: var(--color-amber-700);
+  --code: var(--color-white);
+  --code-foreground: var(--foreground);
+  --code-highlight: --alpha(var(--color-black) / 4%);
+  --radius: 0.625rem;
+  --sidebar: var(--color-neutral-50);
+  --sidebar-accent: --alpha(var(--color-black) / 4%);
+  --sidebar-accent-foreground: var(--color-neutral-800);
+  --sidebar-border: --alpha(var(--color-black) / 6%);
+  --sidebar-foreground: color-mix(in srgb, var(--color-neutral-800) 64%, var(--sidebar));
+  --sidebar-primary: var(--color-neutral-800);
+  --sidebar-primary-foreground: var(--color-neutral-50);
+  --sidebar-ring: var(--color-neutral-400);
 
-[data-theme='dark'] {
-  --bg-app: #0b1120;
-  --bg-panel: #111827;
-  --bg-subtle: #1e293b;
-  --bg-hover: #273549;
-  --border: #1f2937;
-  --border-strong: #374151;
-  --fg: #f8fafc;
-  --fg-secondary: #cbd5e1;
-  --c-muted: #94a3b8;
-  --accent: #3b82f6;
-  --accent-fg: #ffffff;
-
-  --c-green: #34d399;
-  --c-green-bg: rgba(16, 185, 129, 0.16);
-  --c-green-border: rgba(52, 211, 153, 0.45);
-  --c-indigo: #818cf8;
-  --c-indigo-bg: rgba(129, 140, 248, 0.16);
-  --c-sky: #38bdf8;
-  --c-sky-bg: rgba(56, 189, 248, 0.16);
-  --c-amber: #fbbf24;
-  --c-amber-bg: rgba(245, 158, 11, 0.16);
-  --c-orange: #fb923c;
-  --c-orange-bg: rgba(249, 115, 22, 0.18);
-  --c-red: #f87171;
-  --c-red-bg: rgba(239, 68, 68, 0.18);
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.3);
-  --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.4);
+  /* Graph / canvas stroke tokens for React Flow */
+  --rf-grid: rgba(15, 23, 42, 0.14);
+  --rf-edge: #94a3b8;
+  --rf-accent: #2563eb;
 }
 
-* {
-  box-sizing: border-box;
+.dark {
+  /* Official @coss/style dark tokens */
+  --accent: --alpha(var(--color-white) / 4%);
+  --accent-foreground: var(--color-neutral-100);
+  --background: color-mix(in srgb, var(--color-neutral-950) 95%, var(--color-white));
+  --border: --alpha(var(--color-white) / 6%);
+  --card: color-mix(in srgb, var(--background) 98%, var(--color-white));
+  --card-foreground: var(--color-neutral-100);
+  --destructive: color-mix(in srgb, var(--color-red-500) 90%, var(--color-white));
+  --destructive-foreground: var(--color-red-400);
+  --foreground: var(--color-neutral-100);
+  --info: var(--color-blue-500);
+  --info-foreground: var(--color-blue-400);
+  --input: --alpha(var(--color-white) / 8%);
+  --muted: --alpha(var(--color-white) / 4%);
+  --muted-foreground: color-mix(in srgb, var(--color-neutral-500) 90%, var(--color-white));
+  --popover: color-mix(in srgb, var(--background) 98%, var(--color-white));
+  --popover-foreground: var(--color-neutral-100);
+  --primary: var(--color-neutral-100);
+  --primary-foreground: var(--color-neutral-800);
+  --ring: var(--color-neutral-500);
+  --secondary: --alpha(var(--color-white) / 4%);
+  --secondary-foreground: var(--color-neutral-100);
+  --success: var(--color-emerald-500);
+  --success-foreground: var(--color-emerald-400);
+  --warning: var(--color-amber-500);
+  --warning-foreground: var(--color-amber-400);
+  --code: color-mix(in srgb, var(--background) 98%, var(--color-white));
+  --code-foreground: var(--foreground);
+  --code-highlight: --alpha(var(--color-white) / 4%);
+  --sidebar: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
+  --sidebar-accent: --alpha(var(--color-white) / 4%);
+  --sidebar-accent-foreground: var(--color-neutral-100);
+  --sidebar-border: --alpha(var(--color-white) / 5%);
+  --sidebar-foreground: color-mix(in srgb, var(--color-neutral-100) 64%, var(--sidebar));
+  --sidebar-primary: var(--color-neutral-100);
+  --sidebar-primary-foreground: var(--color-neutral-800);
+  --sidebar-ring: var(--color-neutral-400);
+
+  --rf-grid: rgba(248, 250, 252, 0.14);
+  --rf-edge: #64748b;
+  --rf-accent: #60a5fa;
 }
 
-html, body, #root {
-  margin: 0;
-  height: 100%;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  background: var(--bg-app);
-  color: var(--fg);
-  font-size: 13px;
-}
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
 
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+  }
 
-.app-shell {
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  overflow: hidden;
-}
+  body {
+    @apply bg-background font-sans text-foreground antialiased;
+    font-size: 13px;
+  }
 
-.topbar {
-  background: var(--bg-panel);
-  border-bottom: 1px solid var(--border);
-  padding: 9px 18px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.brand-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.live-indicator {
-  width: 9px;
-  height: 9px;
-  border-radius: 999px;
-  background: var(--c-green);
-  box-shadow: 0 0 0 3px var(--c-green-bg);
-}
-.live-indicator.offline {
-  background: var(--c-red);
-  box-shadow: none;
-}
-
-.repo-pill {
-  padding: 3px 9px;
-  border-radius: 6px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  color: var(--c-muted);
-  font-size: 12px;
-}
-
-.subbar {
-  background: var(--bg-panel);
-  border-bottom: 1px solid var(--border);
-  padding: 7px 18px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.view-tabs {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex-wrap: wrap;
-}
-
-.view-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--c-muted);
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-.view-tab:hover {
-  background: var(--bg-subtle);
-  color: var(--fg);
-}
-.view-tab.active {
-  background: var(--accent);
-  color: var(--accent-fg);
-  box-shadow: var(--shadow-sm);
-}
-
-.stat-chips {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
-  font-size: 12px;
-}
-
-.stat-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  font-weight: 500;
-}
-
-.btn-ghost {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 10px;
-  border-radius: 7px;
-  border: 1px solid var(--border);
-  background: var(--bg-panel);
-  color: var(--fg-secondary);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.15s;
-}
-.btn-ghost:hover {
-  background: var(--bg-subtle);
-}
-.btn-ghost.active {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: rgba(59, 130, 246, 0.08);
-}
-
-.q-alert {
-  margin: 10px 18px 0;
-  padding: 9px 14px;
-  border-radius: 10px;
-  background: var(--c-amber-bg);
-  border: 1px solid var(--c-amber);
-  color: var(--c-amber);
-  font-size: 12.5px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.workspace {
-  flex: 1;
-  display: flex;
-  min-height: 0;
-  overflow: hidden;
-  position: relative;
-}
-
-.canvas-pane {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  overflow: auto;
-  position: relative;
-}
-
-.drawer-pane {
-  width: 372px;
-  flex-shrink: 0;
-  background: var(--bg-panel);
-  border-left: 1px solid var(--border);
-  height: 100%;
-  overflow-y: auto;
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-@media (max-width: 860px) {
-  .drawer-pane {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    width: min(384px, 92vw);
-    z-index: 30;
-    box-shadow: var(--shadow-md);
+  code,
+  kbd,
+  samp,
+  pre,
+  .mono {
+    font-family: var(--font-mono);
   }
 }
 
-.drawer-reopen-btn {
-  position: absolute;
-  top: 12px;
-  right: 16px;
-  z-index: 25;
-  box-shadow: var(--shadow-md);
+/* Required by @base-ui/react so Portals (Select, Sheet, Dialog, Tooltip) stack above canvas layers */
+.root,
+#root {
+  isolation: isolate;
 }
 
-.state-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  border-radius: 5px;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.mod-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 11px;
-  font-weight: 600;
-  background: var(--bg-subtle);
-  color: var(--fg-secondary);
-}
-
-/* React Flow Cards */
-.rf-req-card {
-  width: 240px;
-  background: var(--bg-panel);
-  border: 1.5px solid var(--border-strong);
-  border-radius: 11px;
-  padding: 10px 12px;
-  box-shadow: var(--shadow-sm);
-  cursor: pointer;
-  transition: opacity 0.18s ease, box-shadow 0.18s ease;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.rf-req-card:hover {
-  box-shadow: var(--shadow-md);
-}
-.rf-req-card.selected-card {
-  box-shadow: 0 0 0 2.5px var(--accent), var(--shadow-md);
-}
-.rf-req-card.upstream-card {
-  box-shadow: 0 0 0 2px #3b82f6;
-}
-.rf-req-card.downstream-card {
-  box-shadow: 0 0 0 2px #f59e0b;
-}
-.rf-req-card.dimmed-card {
-  opacity: 0.25;
-}
-
-.rf-state-node {
-  width: 176px;
-  min-height: 62px;
-  background: var(--bg-panel);
-  border: 2px solid var(--accent);
-  border-radius: 14px;
-  padding: 9px 14px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  box-shadow: var(--shadow-sm);
-  cursor: pointer;
-  transition: box-shadow 0.16s ease, border-color 0.16s ease, opacity 0.16s ease;
-}
-.rf-state-node:hover {
-  box-shadow: var(--shadow-md);
-}
-
+/* React Flow surface harmonization with Coss UI tokens */
 .react-flow__controls {
-  box-shadow: var(--shadow-sm) !important;
   border: 1px solid var(--border) !important;
-  border-radius: 8px !important;
+  border-radius: 0.5rem !important;
   overflow: hidden;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06) !important;
 }
+
 .react-flow__controls-button {
-  background: var(--bg-panel) !important;
-  color: var(--fg) !important;
+  background: var(--card) !important;
+  color: var(--foreground) !important;
   border-bottom: 1px solid var(--border) !important;
-  fill: var(--fg) !important;
+  fill: var(--foreground) !important;
 }
+
+.react-flow__controls-button:hover {
+  background: var(--accent) !important;
+}
+
 .react-flow__minimap {
-  background: var(--bg-panel) !important;
+  background: var(--card) !important;
   border: 1px solid var(--border) !important;
-  border-radius: 8px !important;
-}
-
-.kanban-col {
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 11px;
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  min-height: 410px;
-}
-
-.kanban-card {
-  background: var(--bg-app);
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  padding: 9px 11px;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  transition: border-color 0.15s, transform 0.12s;
-}
-.kanban-card:hover {
-  border-color: var(--border-strong);
-  transform: translateY(-1px);
-}
-.kanban-card.active {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1.5px var(--accent);
-}
-
-.data-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12.5px;
-}
-.data-table th,
-.data-table td {
-  padding: 8px 11px;
-  border-bottom: 1px solid var(--border);
-  text-align: left;
-}
-.data-table th {
-  background: var(--bg-subtle);
-  color: var(--fg-secondary);
-  font-weight: 600;
-  position: sticky;
-  top: 0;
-  z-index: 2;
-}
-.data-table tr:hover td {
-  background: var(--bg-hover);
+  border-radius: 0.5rem !important;
 }

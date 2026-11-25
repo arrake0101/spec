@@ -97,10 +97,10 @@ description: 当用户提出任何新项目、技术选型/UI 选型、新功能
 
 在新项目立项、确定架构与工程测试工具链、新增前端/桌面界面或编写静态原型草图前，**必须先读取本技能内置的两份选型手册**（若当前项目未安装本地技能目录，可直接运行 \`spec skill ref\` 查看全文）：
 
-| 参考手册 | 触发时机 | 自主决策与落地要求 |
+| 参考手册 | 触发时机 | 决策分流与落地要求 |
 | :--- | :--- | :--- |
-| [references/tech-stack-guide.md](references/tech-stack-guide.md) | 新项目立项、确定技术栈 / 存储中间件 / 构建与测试工具链时 | 按目标平台、规模与部署环境**自主匹配默认技术栈直接落地**（按规模从简、单语言优先闭环；涉及 \`tsrs\`、\`Wails v3\`、\`RustFS\`、\`Ego Lite\` 等前沿/平台敏感组件时先确认当前环境可用，不可用自动切兜底项），一句话说明依据写入 \`spec charter set --note\`，**不拿常规技术栈反问用户做选择题**。 |
-| [references/ui-stack-guide.md](references/ui-stack-guide.md) | 涉及 Web / 桌面界面（\`--form web\\|desktop\` 或 \`--kind screen\`）及编写 \`.spec/prototypes/*.html\` 原型草图时 | 按场景挑一套主力底座（如 \`shadcn/ui\`、\`Coss UI\`；静态 HTML 原型优先用零构建的 \`Preline UI + Tailwind CSS\`）并按需叠加增强件（如 \`Kibo UI\`），不手搓简陋原生控件；需人类拍板界面取舍时只给「场景 → 推荐组合 → 一句话理由」。 |
+| [references/tech-stack-guide.md](references/tech-stack-guide.md) | 新项目立项、确定技术栈 / 存储中间件 / 构建与测试工具链时 | 无分歧的常规技术栈按目标平台、规模与部署环境**自主匹配默认栈直接定案**（按规模从简、单语言优先闭环；涉及 \`tsrs\`、\`Wails v3\`、\`RustFS\`、\`Ego Lite\` 等前沿/平台敏感组件时先确认当前环境可用，不可用自动切兜底项），一句话说明依据写入 \`spec charter set --note\`，**不拿常规后端/工程工具链做无关选择题**。 |
+| [references/ui-stack-guide.md](references/ui-stack-guide.md) | 涉及 Web / 桌面正式界面（\`--form web\\|desktop\`、\`--kind screen\` 或 UI 重构）及编写 \`.spec/prototypes/*.html\` 原型草图时 | **正式界面底座须交人类拍板**：同一场景下有多套候选底座/增强组合（如效率台选 \`Coss UI\`、\`Coss UI + Kibo UI\` 还是 \`shadcn/ui + Kibo UI\`）时，**严禁跳过人类擅自敲定开写**，必须按「场景 → 推荐组合 → 一句话理由」记入 \`spec q add\` 请人类一轮拍板后再落定施工；仅 \`.spec/prototypes/*.html\` 静态预览草图可直接采用零构建 \`Preline UI + Tailwind CSS\`。 |
 
 ## 四大核心板块
 
@@ -167,7 +167,7 @@ function buildAgentsBlock(skillRelPath) {
 
 本项目通过 \`spec\` CLI (v1.0) 管理产品总纲（Charter）、两层功能模块树（Modules/Screens → Features）、按需业务状态闭环（Flows）、拍板决策（Questions）与 Git 波次存档。
 
-1. **首轮必读技能与选型指南**：收到任何新项目、新功能、需求讨论或代码修改请求时，**必须先读取 [\`${normSkillRel}\`](${normSkillRel})** 并执行 \`spec status --json\`；**新项目开局做技术选型与 UI 底座设计时**，必须一并读取 [\`${techRefRel}\`](${techRefRel}) 与 [\`${uiRefRel}\`](${uiRefRel})（亦可运行 \`spec skill ref\`），按场景自主匹配默认技术栈与 UI 组合（一句话说明依据写入总纲 \`--note\`，不拿常规技术栈反问用户做选择题）。
+1. **首轮必读技能与选型指南**：收到任何新项目、新功能、需求讨论、UI 重构或代码修改请求时，**必须先读取 [\`${normSkillRel}\`](${normSkillRel})** 并执行 \`spec status --json\`；**新项目开局做技术选型与 UI 底座设计时**，必须一并读取 [\`${techRefRel}\`](${techRefRel}) 与 [\`${uiRefRel}\`](${uiRefRel})（亦可运行 \`spec skill ref\`）——无分歧的常规后端/工程默认栈直接定案写入总纲 \`--note\`，而存在多套候选偏好的正式 UI 底座组合必须按「场景 → 推荐组合 → 一句话理由」记入 \`spec q add\` 请人类拍板确认后再动工。
 2. **极简四块先落图、后写码**：严禁绕过 \`spec\` 直接编写业务源码或手改 \`.spec/state.db\`。先用 \`spec charter set\`、\`spec mod set\`、\`spec feat set\`（无需手填 \`--files\`）与按需 \`spec flow set\` 落库图谱；涉及界面时可先按 UI 指南在 \`.spec/prototypes/*.html\` 生成静态原型草图供工作台预览。
 3. **一轮拍板与分波归档**：把关键分歧一次性通过 \`spec q add\` 汇总请人类一轮拍板；结清（\`spec q resolve\`）后施工并执行 \`spec verify\`（同命令自动合并去重），所有 \`active\` 功能跑绿后执行 \`spec commit -m "..."\` 存档（\`later\` / \`cut\` 节点不阻塞当前波次提交）。
 ${AGENTS_BLOCK_END}`;

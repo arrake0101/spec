@@ -11,12 +11,12 @@ import {
   type Edge,
   type NodeProps,
 } from '@xyflow/react';
-import '@xyflow/react/dist/style.css';
 import dagre from 'dagre';
 import {
   AlertTriangle,
   ArrowRightLeft,
   ArrowUpDown,
+  ChevronDown,
   Compass,
   Eye,
   GitBranch,
@@ -24,8 +24,20 @@ import {
   Monitor,
   Package,
   ShieldAlert,
+  Workflow,
 } from 'lucide-react';
-import type { FeatureItem, FeaturePlan, ViewProps } from '../types';
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardHeader, CardPanel } from '@/components/ui/card';
+import {
+  Collapsible,
+  CollapsiblePanel,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { cn } from '@/lib/utils';
+import type { FeatureItem, FeaturePlan, ModuleItem, ViewProps } from '../types';
 import {
   collectAncestors,
   collectDescendants,
@@ -65,102 +77,79 @@ function FeatureDagNode({ data }: NodeProps<Node<FeatNodeData>>) {
   const modColor = getModuleColor(feature.parent_id);
   const origin = getNodeOriginMeta(feature, gitEnabled);
 
-  const cls = [
-    'rf-req-card',
-    isSelected ? 'selected-card' : '',
-    !isSelected && isUpstream ? 'upstream-card' : '',
-    !isSelected && isDownstream ? 'downstream-card' : '',
-    isDimmed ? 'dimmed-card' : '',
-  ]
-    .filter(Boolean)
-    .join(' ');
-
   return (
     <div
-      className={cls}
-      style={{
-        width: CARD_W,
-        borderColor: isSelected ? 'var(--accent)' : st.border,
-        borderStyle:
-          isContextAnchor ||
+      className={cn(
+        'flex cursor-pointer flex-col gap-1.5 rounded-xl border bg-card p-2.5 text-card-foreground shadow-xs/5 transition-all',
+        isSelected && 'ring-2 ring-primary',
+        !isSelected && isUpstream && 'ring-2 ring-blue-500',
+        !isSelected && isDownstream && 'ring-2 ring-amber-500',
+        (isContextAnchor ||
           feature.state === 'waiting' ||
           feature.plan === 'later' ||
-          feature.plan === 'cut'
-            ? 'dashed'
-            : 'solid',
-        opacity: isDimmed ? 0.25 : isContextAnchor ? 0.58 : feature.plan === 'cut' ? 0.55 : 1,
+          feature.plan === 'cut') &&
+          'border-dashed',
+        isDimmed
+          ? 'opacity-25'
+          : isContextAnchor
+            ? 'opacity-60'
+            : feature.plan === 'cut'
+              ? 'opacity-55'
+              : 'opacity-100'
+      )}
+      style={{
+        width: CARD_W,
+        borderColor: isSelected ? 'var(--rf-accent)' : st.rfBorder,
       }}
     >
       <Handle
-        type="target"
         position={direction === 'LR' ? Position.Left : Position.Top}
         style={{ opacity: 0 }}
+        type="target"
       />
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 5 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
-          <span className="mono" style={{ fontWeight: 700, fontSize: 12 }}>
-            {feature.id}
-          </span>
-          <span
-            className="mod-pill"
-            style={{ maxWidth: 108, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-            title={`${feature.parent_id}: ${feature.parent_title}`}
-          >
-            <span style={{ width: 6, height: 6, borderRadius: '50%', background: modColor, flexShrink: 0 }} />
-            {feature.parent_id}
-          </span>
+      <div className="flex items-center justify-between gap-1.5">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="font-mono font-semibold text-xs">{feature.id}</span>
+          <Badge className="max-w-28 truncate" size="sm" variant="secondary">
+            <span
+              className="size-1.5 shrink-0 rounded-full"
+              style={{ backgroundColor: modColor }}
+            />
+            <span className="truncate">{feature.parent_id}</span>
+          </Badge>
         </div>
 
-        <span className="state-badge" style={{ color: st.color, background: st.bg }}>
+        <Badge size="sm" variant={isContextAnchor ? 'outline' : st.badgeVariant}>
           {isContextAnchor ? '前置底座' : st.short}
-        </span>
+        </Badge>
       </div>
 
       <div
-        style={{
-          fontWeight: 600,
-          fontSize: 12.5,
-          whiteSpace: 'nowrap',
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          textDecoration: feature.plan === 'cut' ? 'line-through' : 'none',
-        }}
+        className={cn(
+          'truncate font-medium text-xs',
+          feature.plan === 'cut' && 'line-through'
+        )}
         title={feature.title}
       >
         {feature.title}
       </div>
 
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          fontSize: 11,
-          color: 'var(--c-muted)',
-        }}
-      >
-        <span className="mono" style={{ fontWeight: 600 }}>
+      <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+        <span className="font-mono">
           {PLAN_META[feature.plan].short} · 层级 {feature.wave + 1}
         </span>
         {origin && (
-          <span
-            className="mono"
-            style={{
-              fontSize: 10.5,
-              fontWeight: origin.isNew ? 700 : 600,
-              color: origin.isNew ? 'var(--c-indigo)' : 'var(--c-muted)',
-            }}
-          >
+          <span className={cn('font-mono', origin.isNew && 'font-semibold text-info-foreground')}>
             {origin.text}
           </span>
         )}
       </div>
 
       <Handle
-        type="source"
         position={direction === 'LR' ? Position.Right : Position.Bottom}
         style={{ opacity: 0 }}
+        type="source"
       />
     </div>
   );
@@ -168,12 +157,221 @@ function FeatureDagNode({ data }: NodeProps<Node<FeatNodeData>>) {
 
 const dagNodeTypes = { featCard: FeatureDagNode };
 
+function ModuleTreeCard({
+  mod,
+  childrenFeatures,
+  gitEnabled,
+  selectedFeatureId,
+  upSetAll,
+  downSetAll,
+  onSelectFeature,
+  onJumpToScreen,
+}: {
+  mod: ModuleItem;
+  childrenFeatures: FeatureItem[];
+  gitEnabled: boolean;
+  selectedFeatureId: string | null;
+  upSetAll: Set<string>;
+  downSetAll: Set<string>;
+  onSelectFeature: (id: string | null) => void;
+  onJumpToScreen?: (screenId: string) => void;
+}) {
+  const [open, setOpen] = useState(true);
+  const modColor = getModuleColor(mod.id);
+  const modOrigin = getNodeOriginMeta(mod, gitEnabled);
+  const isScreen = mod.kind === 'screen';
+  const allActiveGreen = mod.active_count > 0 && mod.green_count === mod.active_count;
+
+  return (
+    <Card className="overflow-hidden rounded-xl">
+      <div className="h-1 w-full" style={{ backgroundColor: modColor }} />
+      <Collapsible onOpenChange={setOpen} open={open}>
+        <CardHeader className="gap-2 p-3 pb-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <Badge size="sm" variant={isScreen ? 'info' : 'secondary'}>
+                {isScreen ? <Monitor className="size-3" /> : <Package className="size-3" />}
+                {isScreen ? '界面 Screen' : '模块 Module'}
+              </Badge>
+              <span className="font-mono font-semibold text-xs">{mod.id}</span>
+              {modOrigin && (
+                <Badge
+                  className="font-mono"
+                  size="sm"
+                  variant={modOrigin.isNew ? 'info' : 'outline'}
+                >
+                  {modOrigin.text}
+                </Badge>
+              )}
+              {mod.blocking_questions.length > 0 && (
+                <Badge size="sm" variant="warning">
+                  阻塞: {mod.blocking_questions.join(', ')}
+                </Badge>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1">
+              <Badge
+                className="font-mono"
+                size="sm"
+                variant={allActiveGreen ? 'success' : 'outline'}
+              >
+                {mod.green_count}/{mod.active_count} active
+              </Badge>
+              <CollapsibleTrigger
+                render={
+                  <Button
+                    aria-label={open ? '折叠功能列表' : '展开功能列表'}
+                    size="icon-xs"
+                    variant="ghost"
+                  />
+                }
+              >
+                <ChevronDown
+                  className={cn(
+                    'size-3.5 transition-transform duration-150',
+                    !open && '-rotate-90'
+                  )}
+                />
+              </CollapsibleTrigger>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <div className="font-semibold text-foreground text-sm leading-snug">
+              {mod.title}
+            </div>
+            {mod.responsibility && (
+              <div className="text-muted-foreground text-xs leading-relaxed">
+                {mod.responsibility}
+              </div>
+            )}
+          </div>
+
+          {isScreen && (mod.layout || mod.prototype || onJumpToScreen) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed bg-muted/40 px-2.5 py-1.5 text-xs">
+              <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                {mod.layout ? `分栏：${mod.layout}` : mod.prototype || '界面契约与状态'}
+              </span>
+              {onJumpToScreen && (
+                <Button
+                  onClick={() => onJumpToScreen(mod.id)}
+                  size="xs"
+                  variant="outline"
+                >
+                  <Eye className="size-3" />
+                  预览原型 / 状态
+                </Button>
+              )}
+            </div>
+          )}
+        </CardHeader>
+
+        <CollapsiblePanel>
+          <CardPanel className="flex flex-col gap-1.5 border-t bg-muted/15 p-2.5 pt-2.5">
+            {childrenFeatures.length === 0 ? (
+              <div className="py-3 text-center text-muted-foreground text-xs">
+                暂无符合当前筛选的下属原子功能
+              </div>
+            ) : (
+              childrenFeatures.map((feat) => {
+                const st = STATE_META[feat.state];
+                const planMeta = PLAN_META[feat.plan];
+                const fOrigin = getNodeOriginMeta(feat, gitEnabled);
+                const isSel = feat.id === selectedFeatureId;
+                const isUp = !isSel && upSetAll.has(feat.id);
+                const isDown = !isSel && downSetAll.has(feat.id);
+
+                return (
+                  <div
+                    className={cn(
+                      'flex cursor-pointer flex-col gap-1.5 rounded-lg border bg-card p-2.5 text-xs transition-colors hover:bg-accent/40',
+                      isSel && 'border-primary ring-1 ring-primary',
+                      isUp && 'border-blue-500 ring-1 ring-blue-500/60',
+                      isDown && 'border-amber-500 ring-1 ring-amber-500/60',
+                      feat.plan === 'cut' && 'opacity-55'
+                    )}
+                    key={feat.id}
+                    onClick={() => onSelectFeature(feat.id)}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="font-mono font-semibold text-foreground">
+                          {feat.id}
+                        </span>
+                        <Badge
+                          className="font-mono"
+                          size="sm"
+                          variant={planMeta.badgeVariant}
+                        >
+                          {planMeta.short}
+                        </Badge>
+                        <Badge className="font-mono" size="sm" variant="outline">
+                          W{feat.wave + 1}
+                        </Badge>
+                        {fOrigin && (
+                          <Badge
+                            className="font-mono"
+                            size="sm"
+                            variant={fOrigin.isNew ? 'info' : 'secondary'}
+                          >
+                            {fOrigin.text}
+                          </Badge>
+                        )}
+                      </div>
+
+                      <Badge size="sm" variant={st.badgeVariant}>
+                        {st.short}
+                      </Badge>
+                    </div>
+
+                    <div
+                      className={cn(
+                        'font-medium text-foreground leading-snug',
+                        feat.plan === 'cut' && 'line-through'
+                      )}
+                    >
+                      {feat.title}
+                    </div>
+
+                    {feat.rule && (
+                      <div className="line-clamp-1 text-muted-foreground text-[11px]">
+                        {feat.rule}
+                      </div>
+                    )}
+
+                    {(feat.deps.length > 0 || feat.blocking_questions.length > 0) && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                        {feat.deps.length > 0 && (
+                          <Badge className="font-mono" size="sm" variant="outline">
+                            前置 {feat.deps.length}: {feat.deps.join(', ')}
+                          </Badge>
+                        )}
+                        {feat.blocking_questions.length > 0 && (
+                          <Badge size="sm" variant="warning">
+                            阻塞: {feat.blocking_questions.join(', ')}
+                          </Badge>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </CardPanel>
+        </CollapsiblePanel>
+      </Collapsible>
+    </Card>
+  );
+}
+
 export function BlueprintView({
   project,
   visibleFeatures,
   selectedFeatureId,
   onSelectFeature,
   onJumpToScreen,
+  theme = 'light',
 }: ViewProps) {
   const [planFilter, setPlanFilter] = useState<'all' | FeaturePlan>('all');
   const [layoutMode, setLayoutMode] = useState<'both' | 'tree' | 'dag'>('both');
@@ -306,7 +504,7 @@ export function BlueprintView({
           ((dep === selectedFeatureId && downSet.has(f.id)) ||
             (downSet.has(dep) && downSet.has(f.id)));
         const dimmed = Boolean(selectedFeatureId && !isUpEdge && !isDownEdge);
-        const stroke = isUpEdge ? '#3b82f6' : isDownEdge ? '#f59e0b' : 'var(--border-strong)';
+        const stroke = isUpEdge ? '#3b82f6' : isDownEdge ? '#f59e0b' : 'var(--rf-edge)';
 
         layoutEdges.push({
           id: `${dep}->${f.id}`,
@@ -316,8 +514,8 @@ export function BlueprintView({
           animated: isUpEdge || isDownEdge || f.state === 'stale',
           style: {
             stroke,
-            strokeWidth: isUpEdge || isDownEdge ? 2.5 : 1.7,
-            opacity: dimmed ? 0.16 : 0.92,
+            strokeWidth: isUpEdge || isDownEdge ? 2.4 : 1.6,
+            opacity: dimmed ? 0.18 : 0.9,
           },
           markerEnd: {
             type: MarkerType.ArrowClosed,
@@ -341,499 +539,203 @@ export function BlueprintView({
     });
   }, [project.modules, project.features.length, visibleFeatures.length, planFilter, featuresByMod]);
 
+  const firstScreenId = useMemo(
+    () => project.modules.find((m) => m.kind === 'screen')?.id || '',
+    [project.modules]
+  );
+
   return (
-    <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div className="flex flex-col gap-3 p-3">
       {/* 1. Product Charter Card */}
-      <section
-        style={{
-          background: 'var(--bg-panel)',
-          border: `1.5px solid ${
-            project.charter_warnings.length > 0 ? 'var(--c-amber)' : 'var(--border)'
-          }`,
-          borderRadius: 12,
-          padding: '13px 16px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 9,
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: 8,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <Compass size={16} color="var(--accent)" />
-            <span style={{ fontWeight: 800, fontSize: 13.5 }}>板块 1 · 产品总纲（Charter）</span>
-            {charter.form && (
-              <span
-                className="state-badge mono"
-                style={{ background: 'var(--c-indigo-bg)', color: 'var(--c-indigo)' }}
-              >
-                {FORM_META[charter.form]?.badge || charter.form.toUpperCase()}
-                {charter.form_note ? ` · ${charter.form_note}` : ''}
+      <Card className="rounded-xl">
+        <CardPanel className="flex flex-col gap-2.5 p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Compass className="size-4 text-info" />
+              <span className="font-semibold text-foreground text-sm">
+                板块 1 · 产品总纲（Charter）
               </span>
-            )}
-            {charter.is_locked && (
-              <span
-                className="state-badge"
-                style={{ background: 'var(--c-green-bg)', color: 'var(--c-green)' }}
-              >
-                ✅ 边界已锁定
-              </span>
-            )}
-            {project.is_legacy && (
-              <span className="state-badge" style={{ background: 'var(--bg-subtle)', color: 'var(--c-muted)' }}>
-                📜 历史项目只读兼容
-              </span>
-            )}
-          </div>
-        </div>
-
-        {hasCharter ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-            <div style={{ fontSize: 13.5, fontWeight: 700, lineHeight: 1.5 }}>
-              🎯 目标：{charter.goal || <span style={{ color: 'var(--c-muted)' }}>（尚未设定一句话目标）</span>}
+              {charter.form && (
+                <Badge className="font-mono" size="sm" variant="info">
+                  {FORM_META[charter.form]?.badge || charter.form.toUpperCase()}
+                </Badge>
+              )}
+              {charter.form_note && (
+                <Badge className="max-w-full truncate" size="sm" variant="outline">
+                  {charter.form_note}
+                </Badge>
+              )}
+              {charter.is_locked && (
+                <Badge size="sm" variant="success">
+                  边界已锁定
+                </Badge>
+              )}
+              {project.is_legacy && (
+                <Badge size="sm" variant="secondary">
+                  历史项目只读兼容
+                </Badge>
+              )}
             </div>
-            {charter.non_goals.length > 0 && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-                <span
-                  style={{
-                    fontSize: 11.5,
-                    fontWeight: 700,
-                    color: 'var(--c-red)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                  }}
-                >
-                  <ShieldAlert size={13} />
-                  明确不做红线：
-                </span>
-                {charter.non_goals.map((ng, idx) => (
-                  <span
-                    key={idx}
-                    style={{
-                      fontSize: 11.5,
-                      padding: '2px 8px',
-                      borderRadius: 999,
-                      background: 'var(--c-red-bg)',
-                      color: 'var(--c-red)',
-                      fontWeight: 600,
-                    }}
-                  >
-                    🚫 {ng}
-                  </span>
-                ))}
+          </div>
+
+          {hasCharter ? (
+            <div className="flex flex-col gap-2">
+              <div className="font-medium text-foreground text-sm leading-relaxed">
+                目标：
+                {charter.goal || (
+                  <span className="text-muted-foreground">（尚未设定一句话产品目标）</span>
+                )}
               </div>
-            )}
-          </div>
-        ) : project.is_legacy ? (
-          <div style={{ fontSize: 12, color: 'var(--c-muted)' }}>
-            当前查看的是旧版 Spec 图谱项目，已自动按模块聚类映射为两层产品树（只读不改写原库）。
-          </div>
-        ) : null}
 
-        {project.charter_warnings.map((w, idx) => (
-          <div
-            key={idx}
-            style={{
-              padding: '7px 11px',
-              borderRadius: 8,
-              background: 'var(--c-amber-bg)',
-              color: 'var(--c-amber)',
-              fontSize: 12,
-              fontWeight: 600,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-            }}
-          >
-            <AlertTriangle size={14} />
-            <span>{w}</span>
-          </div>
-        ))}
-      </section>
+              {charter.non_goals.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 font-medium text-destructive-foreground text-xs">
+                    <ShieldAlert className="size-3.5" />
+                    明确不做红线：
+                  </span>
+                  {charter.non_goals.map((ng, idx) => (
+                    <Badge key={idx} size="sm" variant="error">
+                      {ng}
+                    </Badge>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : project.is_legacy ? (
+            <div className="text-muted-foreground text-xs">
+              当前查看的是旧版 Spec 图谱项目，已自动按模块聚类映射为两层产品树（只读不改写原库）。
+            </div>
+          ) : null}
 
-      {/* 2. Plan Filter + Layout Mode Toolbar */}
-      <div
-        style={{
-          background: 'var(--bg-panel)',
-          border: '1px solid var(--border)',
-          borderRadius: 12,
-          padding: '10px 14px',
-          display: 'flex',
-          flexWrap: 'wrap',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: 10,
-        }}
-      >
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-          <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--c-muted)', marginRight: 2 }}>
-            波次计划筛选：
-          </span>
-          <button
-            className={`btn-ghost ${planFilter === 'all' ? 'active' : ''}`}
-            onClick={() => setPlanFilter('all')}
-          >
-            全部 ({planCounts.all})
-          </button>
-          <button
-            className={`btn-ghost ${planFilter === 'active' ? 'active' : ''}`}
-            onClick={() => setPlanFilter('active')}
-          >
-            🎯 本波必做 active ({planCounts.active})
-          </button>
-          <button
-            className={`btn-ghost ${planFilter === 'later' ? 'active' : ''}`}
-            onClick={() => setPlanFilter('later')}
-          >
-            ⏳ 后续波次 later ({planCounts.later})
-          </button>
-          <button
-            className={`btn-ghost ${planFilter === 'cut' ? 'active' : ''}`}
-            onClick={() => setPlanFilter('cut')}
-          >
-            ✂️ 明确砍掉 cut ({planCounts.cut})
-          </button>
-        </div>
+          {project.charter_warnings.length > 0 && (
+            <Alert className="py-2 text-xs" variant="warning">
+              <AlertTriangle />
+              <AlertTitle>总纲边界未锁定</AlertTitle>
+              <AlertDescription className="gap-1 text-xs">
+                {project.charter_warnings.map((w, idx) => (
+                  <div key={idx}>{w}</div>
+                ))}
+              </AlertDescription>
+            </Alert>
+          )}
+        </CardPanel>
+      </Card>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <button
-            className={`btn-ghost ${layoutMode === 'both' ? 'active' : ''}`}
-            onClick={() => setLayoutMode('both')}
-          >
-            <Layers size={13} />
-            产品树 + 拓扑同屏
-          </button>
-          <button
-            className={`btn-ghost ${layoutMode === 'tree' ? 'active' : ''}`}
-            onClick={() => setLayoutMode('tree')}
-          >
-            <Package size={13} />
-            仅看产品树
-          </button>
-          <button
-            className={`btn-ghost ${layoutMode === 'dag' ? 'active' : ''}`}
-            onClick={() => setLayoutMode('dag')}
-          >
-            <GitBranch size={13} />
-            仅看拓扑图
-          </button>
-        </div>
-      </div>
-
-      {/* Broken Dependency Warnings */}
+      {/* Meta-constraint & Plan Inversion Alerts */}
       {project.broken_warnings.length > 0 && (
-        <div
-          style={{
-            background: 'var(--c-red-bg)',
-            border: '1px solid var(--c-red)',
-            borderRadius: 10,
-            padding: '9px 14px',
-            color: 'var(--c-red)',
-            fontSize: 12.5,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-          }}
-        >
-          <AlertTriangle size={15} />
-          <span>
-            <b>波次计划依赖倒挂：</b>
+        <Alert className="py-2 text-xs" variant="error">
+          <AlertTriangle />
+          <AlertTitle>波次计划依赖倒挂</AlertTitle>
+          <AlertDescription className="text-xs">
             {project.broken_warnings.join('；')}
-          </span>
-        </div>
+          </AlertDescription>
+        </Alert>
       )}
 
-      {/* 3. Two-Level Product Tree (Modules/Screens -> Features) */}
+      {project.flow_warnings.length > 0 && (
+        <Alert className="py-2 text-xs" variant="warning">
+          <Workflow />
+          <AlertTitle>
+            业务闭环元约束提示（{project.flow_warnings.length} 项死胡同或无承接变迁）
+          </AlertTitle>
+          <AlertDescription className="text-xs">
+            {project.flow_warnings[0]?.message}
+            {project.flow_warnings.length > 1 ? ` 等共 ${project.flow_warnings.length} 项` : ''}
+          </AlertDescription>
+          {onJumpToScreen && (
+            <AlertAction>
+              <Button
+                onClick={() => onJumpToScreen(firstScreenId)}
+                size="xs"
+                variant="outline"
+              >
+                查看状态图
+              </Button>
+            </AlertAction>
+          )}
+        </Alert>
+      )}
+
+      {/* 2. Plan Filter + Layout Mode Toolbar */}
+      <Card className="rounded-xl">
+        <CardPanel className="flex flex-wrap items-center justify-between gap-2 p-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-muted-foreground text-xs">计划筛选：</span>
+            <ToggleGroup
+              className="flex-wrap"
+              onValueChange={(vals) => {
+                if (vals.length > 0) setPlanFilter(vals[0] as 'all' | FeaturePlan);
+              }}
+              size="sm"
+              value={[planFilter]}
+              variant="outline"
+            >
+              <ToggleGroupItem className="text-xs" value="all">
+                全部 ({planCounts.all})
+              </ToggleGroupItem>
+              <ToggleGroupItem className="text-xs" value="active">
+                必做 active ({planCounts.active})
+              </ToggleGroupItem>
+              <ToggleGroupItem className="text-xs" value="later">
+                后续 later ({planCounts.later})
+              </ToggleGroupItem>
+              <ToggleGroupItem className="text-xs" value="cut">
+                砍掉 cut ({planCounts.cut})
+              </ToggleGroupItem>
+            </ToggleGroup>
+          </div>
+
+          <ToggleGroup
+            className="flex-wrap"
+            onValueChange={(vals) => {
+              if (vals.length > 0) setLayoutMode(vals[0] as 'both' | 'tree' | 'dag');
+            }}
+            size="sm"
+            value={[layoutMode]}
+            variant="outline"
+          >
+            <ToggleGroupItem className="text-xs" value="both">
+              <Layers className="size-3.5" />
+              树 + 拓扑
+            </ToggleGroupItem>
+            <ToggleGroupItem className="text-xs" value="tree">
+              <Package className="size-3.5" />
+              仅产品树
+            </ToggleGroupItem>
+            <ToggleGroupItem className="text-xs" value="dag">
+              <GitBranch className="size-3.5" />
+              仅拓扑图
+            </ToggleGroupItem>
+          </ToggleGroup>
+        </CardPanel>
+      </Card>
+
+      {/* 3. Two-Tier Module/Screen -> Feature Tree */}
       {layoutMode !== 'dag' && (
-        <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <section>
           {visibleModules.length === 0 ? (
-            <div
-              style={{
-                background: 'var(--bg-panel)',
-                border: '1px solid var(--border)',
-                borderRadius: 12,
-                padding: 36,
-                textAlign: 'center',
-                color: 'var(--c-muted)',
-              }}
-            >
-              当前筛选条件下暂无模块或功能节点。可通过 <code className="mono">spec mod set</code> 与{' '}
-              <code className="mono">spec feat set</code> 创建两层产品树。
-            </div>
+            <Card className="rounded-xl">
+              <CardPanel className="p-8 text-center text-muted-foreground text-xs">
+                当前筛选条件下暂无模块或功能节点。可通过{' '}
+                <code className="rounded bg-muted px-1 py-0.5 font-mono">spec mod set</code> 与{' '}
+                <code className="rounded bg-muted px-1 py-0.5 font-mono">spec feat set</code> 创建两层产品树。
+              </CardPanel>
+            </Card>
           ) : (
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 300px), 1fr))',
-                gap: 12,
-                alignItems: 'start',
-              }}
-            >
-              {visibleModules.map((mod) => {
-                const modColor = getModuleColor(mod.id);
-                const modOrigin = getNodeOriginMeta(mod, gitEnabled);
-                const children = featuresByMod.get(mod.id) || [];
-                const isScreen = mod.kind === 'screen';
-
-                return (
-                  <div
-                    key={mod.id}
-                    style={{
-                      background: 'var(--bg-panel)',
-                      border: '1px solid var(--border)',
-                      borderTop: `3px solid ${modColor}`,
-                      borderRadius: 12,
-                      padding: 13,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 10,
-                      boxShadow: 'var(--shadow-sm)',
-                    }}
-                  >
-                    {/* Module / Screen Header */}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                      <div
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: 6,
-                          flexWrap: 'wrap',
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          <span
-                            className="state-badge"
-                            style={{
-                              background: isScreen ? 'var(--c-sky-bg)' : 'var(--bg-subtle)',
-                              color: isScreen ? 'var(--c-sky)' : 'var(--fg-secondary)',
-                            }}
-                          >
-                            {isScreen ? <Monitor size={11} /> : <Package size={11} />}
-                            {isScreen ? '界面 Screen' : '模块 Module'}
-                          </span>
-                          <span className="mono" style={{ fontWeight: 800, fontSize: 12.5 }}>
-                            {mod.id}
-                          </span>
-                          {modOrigin && (
-                            <span
-                              className="mono"
-                              style={{
-                                fontSize: 10.5,
-                                padding: '1px 5px',
-                                borderRadius: 4,
-                                background: modOrigin.isNew ? 'var(--c-indigo-bg)' : 'var(--bg-subtle)',
-                                color: modOrigin.isNew ? 'var(--c-indigo)' : 'var(--c-muted)',
-                                fontWeight: modOrigin.isNew ? 700 : 600,
-                              }}
-                            >
-                              {modOrigin.text}
-                            </span>
-                          )}
-                          {mod.blocking_questions.length > 0 && (
-                            <span
-                              className="state-badge"
-                              style={{ background: 'var(--c-amber-bg)', color: 'var(--c-amber)' }}
-                            >
-                              🟡 阻塞: {mod.blocking_questions.join(', ')}
-                            </span>
-                          )}
-                        </div>
-
-                        <span
-                          className="mono"
-                          style={{
-                            fontSize: 11,
-                            fontWeight: 700,
-                            color:
-                              mod.active_count > 0 && mod.green_count === mod.active_count
-                                ? 'var(--c-green)'
-                                : 'var(--c-muted)',
-                          }}
-                        >
-                          ✅ {mod.green_count}/{mod.active_count} active
-                        </span>
-                      </div>
-
-                      <div style={{ fontWeight: 700, fontSize: 14 }}>{mod.title}</div>
-
-                      {mod.responsibility && (
-                        <div style={{ fontSize: 12, color: 'var(--c-muted)', lineHeight: 1.45 }}>
-                          {mod.responsibility}
-                        </div>
-                      )}
-
-                      {isScreen && (mod.layout || mod.prototype) && (
-                        <div
-                          style={{
-                            marginTop: 2,
-                            padding: '6px 9px',
-                            borderRadius: 8,
-                            background: 'var(--bg-subtle)',
-                            border: '1px dashed var(--border-strong)',
-                            fontSize: 11.5,
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            gap: 8,
-                            flexWrap: 'wrap',
-                          }}
-                        >
-                          <span style={{ color: 'var(--fg-secondary)' }}>
-                            📐 {mod.layout || '已关联界面原型'}
-                          </span>
-                          {onJumpToScreen && (
-                            <button
-                              className="btn-ghost"
-                              style={{ padding: '2px 7px', fontSize: 11, color: 'var(--accent)' }}
-                              onClick={() => onJumpToScreen(mod.id)}
-                            >
-                              <Eye size={12} />
-                              {mod.prototype
-                                ? mod.prototype_exists
-                                  ? '预览原型'
-                                  : '查看界面契约'
-                                : '查看界面'}
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Leaf Features */}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-                      {children.length === 0 ? (
-                        <div
-                          style={{
-                            padding: '14px 8px',
-                            borderRadius: 8,
-                            background: 'var(--bg-subtle)',
-                            textAlign: 'center',
-                            color: 'var(--c-muted)',
-                            fontSize: 12,
-                          }}
-                        >
-                          暂无符合当前筛选的下属原子功能
-                        </div>
-                      ) : (
-                        children.map((feat) => {
-                          const st = STATE_META[feat.state];
-                          const fOrigin = getNodeOriginMeta(feat, gitEnabled);
-                          const isSel = feat.id === selectedFeatureId;
-                          const isUp = !isSel && upSetAll.has(feat.id);
-                          const isDown = !isSel && downSetAll.has(feat.id);
-
-                          return (
-                            <div
-                              key={feat.id}
-                              onClick={() => onSelectFeature(feat.id)}
-                              className={`kanban-card ${isSel ? 'active' : ''}`}
-                              style={{
-                                opacity: feat.plan === 'cut' ? 0.56 : 1,
-                                borderColor: isSel
-                                  ? 'var(--accent)'
-                                  : isUp
-                                    ? '#3b82f6'
-                                    : isDown
-                                      ? '#f59e0b'
-                                      : undefined,
-                              }}
-                            >
-                              <div
-                                style={{
-                                  display: 'flex',
-                                  justifyContent: 'space-between',
-                                  alignItems: 'center',
-                                  gap: 4,
-                                }}
-                              >
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-                                  <span className="mono" style={{ fontWeight: 700, fontSize: 12 }}>
-                                    {feat.id}
-                                  </span>
-                                  {feat.plan !== 'active' && (
-                                    <span
-                                      className="state-badge mono"
-                                      style={{
-                                        color: PLAN_META[feat.plan].color,
-                                        background: PLAN_META[feat.plan].bg,
-                                      }}
-                                    >
-                                      {PLAN_META[feat.plan].short}
-                                    </span>
-                                  )}
-                                  {fOrigin && (
-                                    <span
-                                      className="mono"
-                                      style={{
-                                        fontSize: 10.5,
-                                        padding: '1px 5px',
-                                        borderRadius: 4,
-                                        background: fOrigin.isNew
-                                          ? 'var(--c-indigo-bg)'
-                                          : 'var(--bg-subtle)',
-                                        color: fOrigin.isNew ? 'var(--c-indigo)' : 'var(--c-muted)',
-                                        fontWeight: fOrigin.isNew ? 700 : 600,
-                                      }}
-                                    >
-                                      {fOrigin.text}
-                                    </span>
-                                  )}
-                                </div>
-                                <span
-                                  className="state-badge"
-                                  style={{ color: st.color, background: st.bg }}
-                                >
-                                  {st.short}
-                                </span>
-                              </div>
-
-                              <div
-                                style={{
-                                  fontWeight: 600,
-                                  lineHeight: 1.4,
-                                  textDecoration: feat.plan === 'cut' ? 'line-through' : 'none',
-                                }}
-                              >
-                                {feat.title}
-                              </div>
-
-                              {(feat.deps.length > 0 || feat.blocking_questions.length > 0) && (
-                                <div
-                                  style={{
-                                    display: 'flex',
-                                    flexWrap: 'wrap',
-                                    gap: 6,
-                                    fontSize: 11,
-                                    color: 'var(--c-muted)',
-                                  }}
-                                >
-                                  {feat.deps.length > 0 && (
-                                    <span className="mono">← 依赖: {feat.deps.join(', ')}</span>
-                                  )}
-                                  {feat.blocking_questions.length > 0 && (
-                                    <span style={{ color: 'var(--c-amber)', fontWeight: 600 }}>
-                                      🟡 阻塞: {feat.blocking_questions.join(', ')}
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,290px),1fr))] items-start gap-3">
+              {visibleModules.map((mod) => (
+                <ModuleTreeCard
+                  childrenFeatures={featuresByMod.get(mod.id) || []}
+                  downSetAll={downSetAll}
+                  gitEnabled={gitEnabled}
+                  key={mod.id}
+                  mod={mod}
+                  onJumpToScreen={onJumpToScreen}
+                  onSelectFeature={onSelectFeature}
+                  selectedFeatureId={selectedFeatureId}
+                  upSetAll={upSetAll}
+                />
+              ))}
             </div>
           )}
         </section>
@@ -841,108 +743,87 @@ export function BlueprintView({
 
       {/* 4. Dependency Topology DAG */}
       {layoutMode !== 'tree' && filteredFeatures.length > 0 && (
-        <section
-          style={{
-            height: layoutMode === 'dag' ? 'calc(100vh - 280px)' : 450,
-            minHeight: 380,
-            background: 'var(--bg-panel)',
-            border: '1px solid var(--border)',
-            borderRadius: 12,
-            overflow: 'hidden',
-            display: 'flex',
-            flexDirection: 'column',
-          }}
-        >
-          <div
-            style={{
-              padding: '9px 14px',
-              borderBottom: '1px solid var(--border)',
-              display: 'flex',
-              flexWrap: 'wrap',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: 8,
-              background: 'var(--bg-panel)',
-            }}
-          >
-            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontWeight: 700, fontSize: 12.5 }}>
-                🕸️ 功能依赖拓扑（点击节点高亮上下游链路）
+        <Card className="overflow-hidden rounded-xl">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <GitBranch className="size-3.5 text-muted-foreground" />
+              <span className="font-semibold text-foreground text-xs">
+                功能依赖拓扑（点击节点高亮上下游链路）
               </span>
-              <button
-                className="btn-ghost"
-                style={{ padding: '3px 8px', fontSize: 11.5 }}
+              <Button
                 onClick={() => setDirection((d) => (d === 'LR' ? 'TB' : 'LR'))}
+                size="xs"
+                variant="outline"
               >
-                {direction === 'LR' ? <ArrowRightLeft size={13} /> : <ArrowUpDown size={13} />}
-                {direction === 'LR' ? '从左到右 (LR)' : '从上到下 (TB)'}
-              </button>
+                {direction === 'LR' ? (
+                  <ArrowRightLeft className="size-3" />
+                ) : (
+                  <ArrowUpDown className="size-3" />
+                )}
+                {direction === 'LR' ? '左→右 (LR)' : '上→下 (TB)'}
+              </Button>
               {selectedFeatureId && (
-                <button
-                  className="btn-ghost"
-                  style={{ padding: '3px 8px', fontSize: 11.5 }}
+                <Button
                   onClick={() => onSelectFeature(null)}
+                  size="xs"
+                  variant="ghost"
                 >
                   清除高亮
-                </button>
+                </Button>
               )}
             </div>
 
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 12,
-                fontSize: 11.5,
-                color: 'var(--c-muted)',
-              }}
-            >
-              <span>
-                <b style={{ color: '#3b82f6' }}>━━</b> 前置地基
+            <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
+              <span className="inline-flex items-center gap-1">
+                <span className="inline-block h-0.5 w-3 bg-blue-500" />
+                前置依赖
               </span>
-              <span>
-                <b style={{ color: '#f59e0b' }}>━━</b> 下游受牵连
+              <span className="inline-flex items-center gap-1">
+                <span className="inline-block h-0.5 w-3 bg-amber-500" />
+                下游影响
               </span>
             </div>
           </div>
 
-          <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+          <div
+            className="relative w-full"
+            style={{
+              height: layoutMode === 'dag' ? 'calc(100vh - 260px)' : 420,
+              minHeight: 340,
+            }}
+          >
             <ReactFlow
-              key={`${direction}-${planFilter}-${layoutMode}`}
-              nodes={nodes}
+              colorMode={theme}
               edges={edges}
-              nodeTypes={dagNodeTypes}
-              onNodeClick={(_, node) => onSelectFeature(node.id)}
-              onPaneClick={() => onSelectFeature(null)}
               fitView
               fitViewOptions={{ padding: 0.18 }}
-              minZoom={0.25}
+              key={`${direction}-${planFilter}-${layoutMode}`}
               maxZoom={1.6}
+              minZoom={0.25}
+              nodeTypes={dagNodeTypes}
+              nodes={nodes}
+              onNodeClick={(_, node) => onSelectFeature(node.id)}
+              onPaneClick={() => onSelectFeature(null)}
               proOptions={{ hideAttribution: true }}
             >
-              <Background gap={18} size={1} color="var(--border-strong)" />
+              <Background color="var(--rf-grid)" gap={18} size={1} />
               <Controls showInteractive={false} />
               <MiniMap
-                pannable
-                zoomable
-                nodeStrokeWidth={2}
-                nodeBorderRadius={4}
                 maskColor="rgba(100, 116, 139, 0.14)"
+                nodeBorderRadius={4}
                 nodeColor={(n) => {
                   const feat = (n.data as FeatNodeData)?.feature;
                   if (!feat) return '#94a3b8';
                   if (feat.id === selectedFeatureId) return '#3b82f6';
-                  if (feat.state === 'green') return '#34d399';
-                  if (feat.state === 'ready') return '#818cf8';
-                  if (feat.state === 'question') return '#fbbf24';
-                  if (feat.state === 'stale') return '#fb923c';
-                  if (feat.state === 'failed') return '#f87171';
-                  return '#cbd5e1';
+                  return STATE_META[feat.state]?.rfBorder || '#94a3b8';
                 }}
+                nodeStrokeWidth={2}
+                pannable
+                zoomable
               />
             </ReactFlow>
           </div>
-        </section>
+        </Card>
       )}
     </div>
   );

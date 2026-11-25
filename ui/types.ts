@@ -213,6 +213,9 @@ export interface ViewProps {
   focusedScreenId?: string | null;
   onJumpToScreen?: (screenId: string) => void;
   onJumpToBlueprint?: () => void;
+  theme?: 'light' | 'dark';
+  waveFilter?: string;
+  onWaveFilterChange?: (wave: string) => void;
 }
 
 export interface ViewDefinition {

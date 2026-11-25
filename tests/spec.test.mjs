@@ -643,13 +643,24 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
       );
       assert.equal(dbLeakRes.status, 403);
 
-      // Classic IIFE index.html check (no type="module", no crossorigin)
+      // Classic IIFE index.html + CSS/JS bundle check (no type="module", no crossorigin)
       const htmlRes = await fetch(`http://127.0.0.1:${srv.port}/`);
       assert.equal(htmlRes.status, 200);
       const htmlText = await htmlRes.text();
       assert.equal(htmlText.includes('type="module"'), false);
       assert.equal(htmlText.includes('crossorigin'), false);
       assert.equal(htmlText.includes('/assets/app.js'), true);
+      assert.equal(htmlText.includes('/assets/app.css'), true);
+
+      const jsRes = await fetch(`http://127.0.0.1:${srv.port}/assets/app.js`);
+      assert.equal(jsRes.status, 200);
+      assert.equal((await jsRes.text()).length > 1000, true);
+
+      const cssRes = await fetch(`http://127.0.0.1:${srv.port}/assets/app.css`);
+      assert.equal(cssRes.status, 200);
+      const cssText = await cssRes.text();
+      assert.equal(cssText.length > 1000, true);
+      assert.match(cssText, /isolation:\s*isolate/);
     } finally {
       await srv.close();
     }

@@ -1,98 +1,109 @@
+import type { BadgeProps } from '@/components/ui/badge';
 import type { CharterForm, FeatureItem, FeaturePlan, FeatureState, ModuleItem } from './types';
+
+export type BadgeVariant = NonNullable<BadgeProps['variant']>;
 
 export const STATE_META: Record<
   FeatureState,
-  { label: string; short: string; color: string; bg: string; border: string }
+  {
+    label: string;
+    short: string;
+    badgeVariant: BadgeVariant;
+    dotClass: string;
+    rfBorder: string;
+  }
 > = {
   green: {
     label: '已落地（验收通过）',
     short: '已落地',
-    color: 'var(--c-green)',
-    bg: 'var(--c-green-bg)',
-    border: 'var(--c-green-border)',
+    badgeVariant: 'success',
+    dotClass: 'bg-emerald-500',
+    rfBorder: '#10b981',
   },
   question: {
     label: '待拍板（挂有未决问题）',
     short: '待拍板',
-    color: 'var(--c-amber)',
-    bg: 'var(--c-amber-bg)',
-    border: 'var(--c-amber)',
+    badgeVariant: 'warning',
+    dotClass: 'bg-amber-500',
+    rfBorder: '#f59e0b',
   },
   waiting: {
     label: '等待前置功能落地',
     short: '等前置',
-    color: 'var(--c-muted)',
-    bg: 'var(--bg-subtle)',
-    border: 'var(--border-strong)',
+    badgeVariant: 'outline',
+    dotClass: 'bg-neutral-400',
+    rfBorder: '#94a3b8',
   },
   ready: {
     label: '就绪可开工',
     short: '就绪可做',
-    color: 'var(--c-indigo)',
-    bg: 'var(--c-indigo-bg)',
-    border: 'var(--c-indigo)',
+    badgeVariant: 'info',
+    dotClass: 'bg-blue-500',
+    rfBorder: '#3b82f6',
   },
   building: {
     label: '施工推进中',
     short: '施工中',
-    color: 'var(--c-sky)',
-    bg: 'var(--c-sky-bg)',
-    border: 'var(--c-sky)',
+    badgeVariant: 'info',
+    dotClass: 'bg-sky-500',
+    rfBorder: '#0ea5e9',
   },
   stale: {
     label: '需重验（规则或上游已变）',
     short: '需重验',
-    color: 'var(--c-orange)',
-    bg: 'var(--c-orange-bg)',
-    border: 'var(--c-orange)',
+    badgeVariant: 'warning',
+    dotClass: 'bg-orange-500',
+    rfBorder: '#f97316',
   },
   failed: {
     label: '验收未通过',
     short: '失败',
-    color: 'var(--c-red)',
-    bg: 'var(--c-red-bg)',
-    border: 'var(--c-red)',
+    badgeVariant: 'error',
+    dotClass: 'bg-red-500',
+    rfBorder: '#ef4444',
   },
   later: {
     label: '后续波次备忘（不阻塞当前提交）',
     short: '后续备忘',
-    color: 'var(--c-sky)',
-    bg: 'var(--c-sky-bg)',
-    border: 'var(--border-strong)',
+    badgeVariant: 'secondary',
+    dotClass: 'bg-sky-400',
+    rfBorder: '#64748b',
   },
   cut: {
     label: '明确砍掉（不阻塞当前提交）',
     short: '已砍掉',
-    color: 'var(--c-muted)',
-    bg: 'var(--bg-subtle)',
-    border: 'var(--border)',
+    badgeVariant: 'secondary',
+    dotClass: 'bg-neutral-400',
+    rfBorder: '#94a3b8',
   },
 };
 
 export const PLAN_META: Record<
   FeaturePlan,
-  { label: string; short: string; desc: string; color: string; bg: string }
+  {
+    label: string;
+    short: string;
+    desc: string;
+    badgeVariant: BadgeVariant;
+  }
 > = {
   active: {
     label: '本波必做 (active)',
     short: 'active',
     desc: '当前波次必须跑通可执行验收命令方可归档',
-    color: 'var(--c-green)',
-    bg: 'var(--c-green-bg)',
+    badgeVariant: 'success',
   },
   later: {
     label: '后续波次 (later)',
     short: 'later',
     desc: '留在模块树备忘，不阻塞本波 spec commit',
-    color: 'var(--c-sky)',
-    bg: 'var(--c-sky-bg)',
+    badgeVariant: 'info',
   },
   cut: {
     label: '明确砍掉 (cut)',
     short: 'cut',
     desc: '已决定砍掉不做，保留边界记录且不阻塞归档',
-    color: 'var(--c-muted)',
-    bg: 'var(--bg-subtle)',
+    badgeVariant: 'secondary',
   },
 };
 
@@ -177,7 +188,7 @@ export function getNodeOriginMeta(
 ): { text: string; isNew: boolean } | null {
   if (!gitEnabled) return null;
   if (node.added_commit_index == null) {
-    return { text: '🆕 本轮新增', isNew: true };
+    return { text: '本波新增', isNew: true };
   }
   return { text: `#${node.added_commit_index} 加入`, isNew: false };
 }
