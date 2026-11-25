@@ -1308,7 +1308,7 @@ export function computeStatus(repoRoot, { focus = false, includeGit = true } = {
       if (!isLegacy) {
         if (!charter.goal && !charter.form && charter.non_goals.length === 0) {
           charterWarnings.push(
-            '产品总纲（Charter）尚未填写，产品边界未锁定（请运行 spec charter set 设定 --goal、--form 与 --non-goals）'
+            '产品总纲（Charter）尚未填写，产品边界未锁定（新项目技术选型与 UI 底座请先参考 spec skill ref，再运行 spec charter set 设定 --goal、--form、--note 与 --non-goals）'
           );
         } else {
           const missing = [];

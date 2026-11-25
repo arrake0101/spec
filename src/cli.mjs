@@ -21,7 +21,12 @@ import {
 } from './engine.mjs';
 import { ensureGitRepo } from './git.mjs';
 import { hasSpecProject, recordActiveRepo } from './registry.mjs';
-import { installSkill, SKILL_MD } from './skills.mjs';
+import {
+  formatSkillReferencesText,
+  getSkillReferences,
+  installSkill,
+  SKILL_MD,
+} from './skills.mjs';
 import { startUiServer } from './server.mjs';
 
 export const VERSION = '1.0.0';
@@ -70,7 +75,8 @@ const HELP_TEXT = `spec v${VERSION} — 极简四块产品图谱 · 原型草图
   spec db [--table <charter|modules|features|feature_deps|flows|questions|verifications>] [--json]
   spec ui [--port 4310]
   spec skill install [<pi|claude|agents>] [--target <pi|claude|agents>]
-  spec skill show
+  spec skill show [--refs]
+  spec skill ref [<tech|ui|all>] [--json]
 `;
 
 const BOOLEAN_FLAGS = new Set([
@@ -79,6 +85,9 @@ const BOOLEAN_FLAGS = new Set([
   'json',
   'focus',
   'all',
+  'refs',
+  'tech',
+  'ui',
   'pi',
   'claude',
   'agents',
@@ -323,14 +332,36 @@ export async function runCli(argv) {
         console.log(`已初始化状态库: ${dbPath}`);
         console.log(`已生成可读快照: ${snapPath}`);
         if (gitInfo.git_initialized) console.log('已自动初始化 Git 仓库与 .gitignore');
-        for (const p of installed) console.log(`已安装 Agent Skill: ${p}`);
+        for (const p of installed) console.log(`已安装 Agent Skill（含 references 选型手册）: ${p}`);
+        console.log('新项目技术选型与 UI 底座参考: spec skill ref');
       }
       return 0;
     }
 
     if (cmd === 'skill') {
       if (sub === 'show') {
-        console.log(SKILL_MD);
+        if (flags.refs || flags.all) {
+          console.log(
+            `${SKILL_MD.trimEnd()}\n\n---\n\n${formatSkillReferencesText(getSkillReferences('all'))}\n`
+          );
+        } else {
+          console.log(SKILL_MD);
+        }
+        return 0;
+      }
+      if (sub === 'ref' || sub === 'refs' || sub === 'reference' || sub === 'references') {
+        const requested = [];
+        if (rest.length > 0) requested.push(...rest);
+        if (typeof flags.topic === 'string') requested.push(flags.topic);
+        if (flags.tech) requested.push('tech');
+        if (flags.ui) requested.push('ui');
+        if (flags.all) requested.push('all');
+        const refs = getSkillReferences(requested.length > 0 ? requested : 'all');
+        if (flags.json) {
+          console.log(JSON.stringify({ references: refs }, null, 2));
+        } else {
+          console.log(formatSkillReferencesText(refs));
+        }
         return 0;
       }
       if (sub === 'install') {
@@ -339,10 +370,26 @@ export async function runCli(argv) {
           : findRepoRoot(process.cwd()) || process.cwd();
         const target = String(flags.target || rest[0] || 'pi');
         const dest = installSkill(root, target);
-        console.log(`已安装 ${target} Skill: ${dest}`);
+        if (flags.json) {
+          console.log(
+            JSON.stringify(
+              {
+                target,
+                skill_path: dest,
+                references_dir: path.join(path.dirname(dest), 'references'),
+              },
+              null,
+              2
+            )
+          );
+        } else {
+          console.log(`已安装 ${target} Skill（含 references 选型手册）: ${dest}`);
+        }
         return 0;
       }
-      throw new Error('用法: spec skill show | spec skill install [<pi|claude|agents>]');
+      throw new Error(
+        '用法: spec skill show [--refs] | spec skill ref [<tech|ui|all>] [--json] | spec skill install [<pi|claude|agents>]'
+      );
     }
 
     // `spec fork` / `spec import` can initialize target `--dir` if it doesn't have `.spec` yet

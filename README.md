@@ -17,7 +17,10 @@
 3. **跨项目子树导出与 Fork 复用**：
    - `spec export [--module M1] -o xxx.spec-pack.json` 导出不含源码路径与历史验证记录的纯净契约包；
    - `spec import` / `spec fork` 支持 `--prefix` ID 前缀重映射防撞及冲突拦截，问题模板自动重开供新项目一轮重拍板。
-4. **三核心视图伴随工作台**：
+4. **开局默认技术栈与 UI 选型参考（`references/` & `spec skill ref`）**：
+   - 内置 `references/tech-stack-guide.md` 与 `references/ui-stack-guide.md`，随 `spec init --pi|--claude|--agents` 或 `spec skill install` 一并分发至本地技能目录，亦可通过 `spec skill ref [tech|ui|all]` 直接查阅。
+   - 指引 Agent 在新项目立项时按场景自主匹配默认技术栈与 UI 底座（静态原型 `.spec/prototypes/*.html` 优先采用零构建 `Preline UI + Tailwind CSS`），一句话给出依据而不反问常规选择题。
+5. **三核心视图伴随工作台**：
    - `🗺️ 产品蓝图`：产品总纲 + `Module/Screen → Feature` 两层产品树 + 依赖拓扑图 + 波次徽章与 `active / later / cut` 筛选。
    - `🖥️ 界面与状态`：`screen` 空间分栏说明与 `.spec/prototypes/*.html` 沙箱内嵌预览 + 业务状态流转图（含元约束闭环检查提示）。
    - `📦 看板与账本`：常驻 4 列推进进度表 + 右侧可折叠「已落地」竖栏 + Git 波次存档与拍板决策绑定账本。

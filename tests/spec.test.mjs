@@ -22,9 +22,12 @@ import {
 } from '../src/engine.mjs';
 import { readPrototypePayload, startUiServer } from '../src/server.mjs';
 import { dedupeRepoPaths } from '../src/registry.mjs';
+import { getSkillReferences } from '../src/skills.mjs';
 import { runCli } from '../src/cli.mjs';
 
-const PLUGIN_GATE_SCRIPT = 'C:/Users/Arrake/.gemini/config/plugins/spec/hooks/spec-gate.mjs';
+const PLUGIN_ROOT = 'C:/Users/Arrake/.gemini/config/plugins/spec';
+const PLUGIN_GATE_SCRIPT = `${PLUGIN_ROOT}/hooks/spec-gate.mjs`;
+const SPEC_BIN = path.resolve(import.meta.dirname, '..', 'bin', 'spec.mjs');
 const tempDirs = [];
 
 function makeTempDir(prefix = 'spec-test-') {
@@ -981,5 +984,160 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
       const deduped = dedupeRepoPaths(['w:/project/routehelm', 'W:\\project\\routehelm']);
       assert.equal(deduped.length, 1);
     }
+  });
+
+  it('bundles tech-stack & ui-stack guides, distributes references/ across pi/claude/agents & Antigravity plugin, and serves spec skill ref before init', async () => {
+    const normLf = (s) => String(s).replace(/\r\n/g, '\n').trim();
+
+    // 1. Unit test getSkillReferences aliases, multi-select deduplication, and invalid topic errors
+    const allRefs = getSkillReferences('all');
+    assert.deepEqual(
+      allRefs.map((r) => r.id),
+      ['tech', 'ui']
+    );
+    assert.match(allRefs[0].content, /默认技术栈速查手册/);
+    assert.match(allRefs[0].content, /\[ui-stack-guide\.md\]\(\.\/ui-stack-guide\.md\)/);
+    assert.match(allRefs[1].content, /UI 选型速查手册/);
+    assert.match(allRefs[1].content, /\.spec\/prototypes\/\*\.html/);
+
+    assert.equal(getSkillReferences('references/tech-stack-guide.md')[0].id, 'tech');
+    assert.equal(getSkillReferences('./references/ui-stack-guide.md')[0].id, 'ui');
+    assert.deepEqual(
+      getSkillReferences(['ui', 'tech', 'ui']).map((r) => r.id),
+      ['tech', 'ui']
+    );
+    assert.deepEqual(
+      getSkillReferences('tech,ui').map((r) => r.id),
+      ['tech', 'ui']
+    );
+    assert.throws(() => getSkillReferences('nonexistent-guide'), /未知选型参考文档/);
+    assert.throws(() => getSkillReferences(['tech', 'bogus']), /未知选型参考文档/);
+
+    // 2. Parity check against source docs (w:/project/agentinfra/docs/*.md) and Antigravity global plugin
+    const upstreamDocsDir = 'w:/project/agentinfra/docs';
+    if (fs.existsSync(upstreamDocsDir)) {
+      for (const ref of allRefs) {
+        const upstreamFile = path.join(upstreamDocsDir, ref.filename);
+        if (fs.existsSync(upstreamFile)) {
+          assert.equal(normLf(ref.content), normLf(fs.readFileSync(upstreamFile, 'utf8')));
+        }
+      }
+    }
+
+    const pluginSkillDir = path.join(PLUGIN_ROOT, 'skills', 'spec');
+    if (fs.existsSync(pluginSkillDir)) {
+      const pluginSkillMd = fs.readFileSync(path.join(pluginSkillDir, 'SKILL.md'), 'utf8');
+      assert.match(pluginSkillMd, /\[references\/tech-stack-guide\.md\]\(references\/tech-stack-guide\.md\)/);
+      assert.match(pluginSkillMd, /\[references\/ui-stack-guide\.md\]\(references\/ui-stack-guide\.md\)/);
+
+      for (const ref of allRefs) {
+        const pluginRefPath = path.join(pluginSkillDir, 'references', ref.filename);
+        assert.equal(fs.existsSync(pluginRefPath), true, `Missing plugin reference: ${pluginRefPath}`);
+        assert.equal(normLf(fs.readFileSync(pluginRefPath, 'utf8')), normLf(ref.content));
+      }
+
+      const pluginRulesMd = fs.readFileSync(path.join(PLUGIN_ROOT, 'rules', 'AGENTS.md'), 'utf8');
+      assert.match(pluginRulesMd, /references\/tech-stack-guide\.md/);
+      assert.match(pluginRulesMd, /references\/ui-stack-guide\.md/);
+    }
+
+    // 3. `spec init --pi --claude --agents` installs SKILL.md + references/*.md + valid AGENTS.md links
+    const projDir = makeTempDir('spec-refs-install-');
+    writeDiskFile(projDir, '.pi/skills/specflow/SKILL.md', 'legacy');
+    writeDiskFile(projDir, 'AGENTS.md', '# Custom Project Rules\n\nKeep this header.\n');
+
+    const initExit = await runCli([
+      'init',
+      '--pi',
+      '--claude',
+      '--agents',
+      '--no-git',
+      '--dir',
+      projDir,
+      '--json',
+    ]);
+    assert.equal(initExit, 0);
+    assert.equal(fs.existsSync(path.join(projDir, '.pi', 'skills', 'specflow')), false);
+
+    for (const target of ['pi', 'claude', 'agents']) {
+      const skillDir = path.join(projDir, `.${target}`, 'skills', 'spec');
+      const skillMdPath = path.join(skillDir, 'SKILL.md');
+      const techPath = path.join(skillDir, 'references', 'tech-stack-guide.md');
+      const uiPath = path.join(skillDir, 'references', 'ui-stack-guide.md');
+      assert.equal(fs.existsSync(skillMdPath), true);
+      assert.equal(fs.existsSync(techPath), true);
+      assert.equal(fs.existsSync(uiPath), true);
+      assert.match(
+        fs.readFileSync(skillMdPath, 'utf8'),
+        /\[references\/tech-stack-guide\.md\]\(references\/tech-stack-guide\.md\)/
+      );
+      // Verify `./ui-stack-guide.md` link inside `tech-stack-guide.md` resolves cleanly
+      assert.equal(fs.existsSync(path.resolve(path.dirname(techPath), './ui-stack-guide.md')), true);
+    }
+
+    let agentsMd = fs.readFileSync(path.join(projDir, 'AGENTS.md'), 'utf8');
+    assert.match(agentsMd, /Keep this header\./);
+    assert.match(agentsMd, /\.agents\/skills\/spec\/SKILL\.md/);
+    assert.match(agentsMd, /\.agents\/skills\/spec\/references\/tech-stack-guide\.md/);
+    assert.match(agentsMd, /\.agents\/skills\/spec\/references\/ui-stack-guide\.md/);
+
+    // Re-running `spec skill install claude` updates AGENTS.md block idempotently without duplicating markers
+    assert.equal(
+      await runCli(['skill', 'install', 'claude', '--dir', projDir, '--json']),
+      0
+    );
+    agentsMd = fs.readFileSync(path.join(projDir, 'AGENTS.md'), 'utf8');
+    assert.equal(agentsMd.match(/<!-- spec:begin -->/g)?.length, 1);
+    assert.match(agentsMd, /\.claude\/skills\/spec\/references\/tech-stack-guide\.md/);
+    assert.equal(await runCli(['skill', 'install', 'invalid-target', '--dir', projDir, '--json']), 1);
+
+    // spec-gate deny message also reminds Agent of tech-stack-guide.md & ui-stack-guide.md on fresh project
+    const freshDeny = invokeSpecGate('pre-tool', {
+      workspacePaths: [projDir],
+      toolCall: { args: { Path: path.join(projDir, 'src', 'index.ts') } },
+    });
+    assert.equal(freshDeny.decision, 'deny');
+    assert.match(freshDeny.reason, /tech-stack-guide\.md/);
+    assert.match(freshDeny.reason, /ui-stack-guide\.md/);
+
+    // 4. Standalone CLI `spec skill show` & `spec skill ref` work BEFORE `spec init` in an empty folder
+    const bareDir = makeTempDir('spec-bare-uninitialized-');
+    const runBin = (args) =>
+      spawnSync(process.execPath, [SPEC_BIN, ...args], {
+        cwd: bareDir,
+        encoding: 'utf8',
+      });
+
+    const showRes = runBin(['skill', 'show']);
+    assert.equal(showRes.status, 0);
+    assert.match(showRes.stdout, /references\/tech-stack-guide\.md/);
+    assert.match(showRes.stdout, /spec skill ref/);
+
+    const showWithRefs = runBin(['skill', 'show', '--refs']);
+    assert.equal(showWithRefs.status, 0);
+    assert.match(showWithRefs.stdout, /默认技术栈速查手册/);
+    assert.match(showWithRefs.stdout, /UI 选型速查手册/);
+
+    const refJsonRes = runBin(['skill', 'ref', '--json']);
+    assert.equal(refJsonRes.status, 0);
+    const refPayload = JSON.parse(refJsonRes.stdout);
+    assert.equal(refPayload.references.length, 2);
+
+    const refTechRes = runBin(['skill', 'ref', 'tech']);
+    assert.equal(refTechRes.status, 0);
+    assert.match(refTechRes.stdout, /默认技术栈速查手册/);
+    assert.doesNotMatch(refTechRes.stdout, /# UI 选型速查手册/);
+
+    const refUiFlagRes = runBin(['skill', 'ref', '--ui', '--json']);
+    assert.equal(refUiFlagRes.status, 0);
+    const uiOnly = JSON.parse(refUiFlagRes.stdout);
+    assert.deepEqual(
+      uiOnly.references.map((r) => r.id),
+      ['ui']
+    );
+
+    const refBadRes = runBin(['skill', 'ref', 'unknown-guide']);
+    assert.equal(refBadRes.status, 1);
+    assert.match(refBadRes.stderr, /未知选型参考文档/);
   });
 });
