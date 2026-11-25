@@ -626,7 +626,10 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
         `http://127.0.0.1:${srv.port}/api/prototype?path=demo.html&raw=1`
       );
       assert.equal(protoRawRes.status, 200);
-      assert.match(protoRawRes.headers.get('content-security-policy') || '', /sandbox/);
+      const rawCsp = protoRawRes.headers.get('content-security-policy') || '';
+      assert.match(rawCsp, /sandbox allow-scripts allow-forms/);
+      assert.match(rawCsp, /https:/);
+      assert.match(rawCsp, /connect-src 'none'/);
       assert.match(await protoRawRes.text(), /Hello Prototype/);
 
       // Path traversal & .spec/state.db access MUST be blocked with 403!
@@ -1002,6 +1005,15 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
 
     assert.equal(getSkillReferences('references/tech-stack-guide.md')[0].id, 'tech');
     assert.equal(getSkillReferences('./references/ui-stack-guide.md')[0].id, 'ui');
+    assert.equal(
+      getSkillReferences('.agents/skills/spec/references/tech-stack-guide.md')[0].id,
+      'tech'
+    );
+    assert.equal(
+      getSkillReferences('skills/spec/references/ui-stack-guide.md')[0].id,
+      'ui'
+    );
+    assert.equal(getSkillReferences('docs/tech-stack-guide.md')[0].id, 'tech');
     assert.deepEqual(
       getSkillReferences(['ui', 'tech', 'ui']).map((r) => r.id),
       ['tech', 'ui']
@@ -1012,6 +1024,12 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
     );
     assert.throws(() => getSkillReferences('nonexistent-guide'), /未知选型参考文档/);
     assert.throws(() => getSkillReferences(['tech', 'bogus']), /未知选型参考文档/);
+    assert.throws(() => getSkillReferences(''), /未知选型参考文档/);
+    assert.throws(() => getSkillReferences('   '), /未知选型参考文档/);
+    assert.throws(
+      () => getSkillReferences('arbitrary/folder/tech-stack-guide.md'),
+      /未知选型参考文档/
+    );
 
     // 2. Parity check against source docs (w:/project/agentinfra/docs/*.md) and Antigravity global plugin
     const upstreamDocsDir = 'w:/project/agentinfra/docs';
@@ -1037,6 +1055,7 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
       }
 
       const pluginRulesMd = fs.readFileSync(path.join(PLUGIN_ROOT, 'rules', 'AGENTS.md'), 'utf8');
+      assert.match(pluginRulesMd, /无论目标目录是否已初始化 `\.spec\/` 或用户是否输入 `\/spec`/);
       assert.match(pluginRulesMd, /references\/tech-stack-guide\.md/);
       assert.match(pluginRulesMd, /references\/ui-stack-guide\.md/);
     }
@@ -1081,7 +1100,7 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
     assert.match(agentsMd, /\.agents\/skills\/spec\/references\/tech-stack-guide\.md/);
     assert.match(agentsMd, /\.agents\/skills\/spec\/references\/ui-stack-guide\.md/);
 
-    // Re-running `spec skill install claude` updates AGENTS.md block idempotently without duplicating markers
+    // Re-running `spec skill install` supports positional, `--claude`, `--agents`, repeatable `--target`, and upgrades legacy skill dirs
     assert.equal(
       await runCli(['skill', 'install', 'claude', '--dir', projDir, '--json']),
       0
@@ -1089,9 +1108,51 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
     agentsMd = fs.readFileSync(path.join(projDir, 'AGENTS.md'), 'utf8');
     assert.equal(agentsMd.match(/<!-- spec:begin -->/g)?.length, 1);
     assert.match(agentsMd, /\.claude\/skills\/spec\/references\/tech-stack-guide\.md/);
-    assert.equal(await runCli(['skill', 'install', 'invalid-target', '--dir', projDir, '--json']), 1);
 
-    // spec-gate deny message also reminds Agent of tech-stack-guide.md & ui-stack-guide.md on fresh project
+    // Upgrade legacy project that had old `.agents/skills/spec/SKILL.md` WITHOUT `references/` via `--agents` boolean flag!
+    const legacySkillRepo = makeTempDir('spec-legacy-skill-upgrade-');
+    writeDiskFile(legacySkillRepo, '.agents/skills/spec/SKILL.md', '# old v0.x skill without refs\n');
+    writeDiskFile(
+      legacySkillRepo,
+      'AGENTS.md',
+      '# Team Conventions\n\n<!-- spec:begin -->\nold block\n<!-- spec:end -->\n\nFooter kept.\n'
+    );
+    assert.equal(
+      await runCli(['skill', 'install', '--agents', '--dir', legacySkillRepo, '--json']),
+      0
+    );
+    assert.equal(
+      fs.existsSync(path.join(legacySkillRepo, '.agents', 'skills', 'spec', 'references', 'tech-stack-guide.md')),
+      true
+    );
+    assert.equal(
+      fs.existsSync(path.join(legacySkillRepo, '.agents', 'skills', 'spec', 'references', 'ui-stack-guide.md')),
+      true
+    );
+    assert.equal(
+      fs.existsSync(path.join(legacySkillRepo, '.pi', 'skills', 'spec', 'SKILL.md')),
+      false,
+      '`spec skill install --agents` must NOT mistakenly install into .pi!'
+    );
+    const upgradedAgentsMd = fs.readFileSync(path.join(legacySkillRepo, 'AGENTS.md'), 'utf8');
+    assert.match(upgradedAgentsMd, /# Team Conventions/);
+    assert.match(upgradedAgentsMd, /Footer kept\./);
+    assert.match(upgradedAgentsMd, /\.agents\/skills\/spec\/references\/tech-stack-guide\.md/);
+
+    assert.equal(await runCli(['skill', 'install', 'invalid-target', '--dir', projDir, '--json']), 1);
+    assert.equal(await runCli(['skill', 'install', '--target', '--dir', projDir, '--json']), 1);
+
+    // spec-gate allows skill reference meta files while still blocking premature business code edits (`can_code = false`)
+    const skillRefAllow = invokeSpecGate('pre-tool', {
+      workspacePaths: [projDir],
+      toolCall: {
+        args: {
+          Path: path.join(projDir, '.agents', 'skills', 'spec', 'references', 'tech-stack-guide.md'),
+        },
+      },
+    });
+    assert.equal(skillRefAllow.decision, 'allow');
+
     const freshDeny = invokeSpecGate('pre-tool', {
       workspacePaths: [projDir],
       toolCall: { args: { Path: path.join(projDir, 'src', 'index.ts') } },
@@ -1113,6 +1174,15 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
     assert.match(showRes.stdout, /references\/tech-stack-guide\.md/);
     assert.match(showRes.stdout, /spec skill ref/);
 
+    const showJsonRes = runBin(['skill', 'show', '--refs', '--json']);
+    assert.equal(showJsonRes.status, 0);
+    const showJsonPayload = JSON.parse(showJsonRes.stdout);
+    assert.match(showJsonPayload.skill_md, /references\/tech-stack-guide\.md/);
+    assert.deepEqual(
+      showJsonPayload.references.map((r) => r.id),
+      ['tech', 'ui']
+    );
+
     const showWithRefs = runBin(['skill', 'show', '--refs']);
     assert.equal(showWithRefs.status, 0);
     assert.match(showWithRefs.stdout, /默认技术栈速查手册/);
@@ -1122,6 +1192,42 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
     assert.equal(refJsonRes.status, 0);
     const refPayload = JSON.parse(refJsonRes.stdout);
     assert.equal(refPayload.references.length, 2);
+
+    const refMultiTopicRes = runBin(['skill', 'ref', '--topic', 'tech', '--topic', 'ui', '--json']);
+    assert.equal(refMultiTopicRes.status, 0);
+    assert.deepEqual(
+      JSON.parse(refMultiTopicRes.stdout).references.map((r) => r.id),
+      ['tech', 'ui']
+    );
+
+    const parseLastJsonLine = (s) =>
+      JSON.parse(
+        String(s)
+          .trim()
+          .split(/\r?\n/)
+          .filter((line) => line.trim().startsWith('{'))
+          .pop() || '{}'
+      );
+
+    const refMissingTopicRes = runBin(['skill', 'ref', '--topic', '--json']);
+    assert.equal(refMissingTopicRes.status, 1);
+    assert.match(parseLastJsonLine(refMissingTopicRes.stderr).error, /--topic/);
+
+    const refBlankPosRes = runBin(['skill', 'ref', '   ', '--json']);
+    assert.equal(refBlankPosRes.status, 1);
+    assert.match(parseLastJsonLine(refBlankPosRes.stderr).error, /未知选型参考文档/);
+
+    const refNestedPathRes = runBin([
+      'skill',
+      'ref',
+      '.agents/skills/spec/references/tech-stack-guide.md',
+      '--json',
+    ]);
+    assert.equal(refNestedPathRes.status, 0);
+    assert.deepEqual(
+      JSON.parse(refNestedPathRes.stdout).references.map((r) => r.id),
+      ['tech']
+    );
 
     const refTechRes = runBin(['skill', 'ref', 'tech']);
     assert.equal(refTechRes.status, 0);

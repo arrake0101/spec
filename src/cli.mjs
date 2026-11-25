@@ -38,7 +38,7 @@ const HELP_TEXT = `spec v${VERSION} — 极简四块产品图谱 · 原型草图
   spec status [--focus] [--json]
 
   # 板块 1：产品总纲（Charter）
-  spec charter set [--goal <一句话目标>] [--form <cli|web|desktop>] [--note <窗口/视觉基调>] [--non-goals <红线1,红线2>]
+  spec charter set [--goal <一句话目标>] [--form <cli|web|desktop>] [--note <技术栈/UI底座与视觉基调>] [--non-goals <红线1,红线2>]
   spec charter show [--json]
   spec charter clear
 
@@ -74,9 +74,9 @@ const HELP_TEXT = `spec v${VERSION} — 极简四块产品图谱 · 原型草图
   # 诊断、工作台与技能安装
   spec db [--table <charter|modules|features|feature_deps|flows|questions|verifications>] [--json]
   spec ui [--port 4310]
-  spec skill install [<pi|claude|agents>] [--target <pi|claude|agents>]
-  spec skill show [--refs]
-  spec skill ref [<tech|ui|all>] [--json]
+  spec skill install [<pi|claude|agents>] [--pi] [--claude] [--agents] [--target <pi|claude|agents>] [--json]
+  spec skill show [--refs|--tech|--ui] [--json]
+  spec skill ref [<tech|ui|all>] [--tech] [--ui] [--topic <tech|ui|all>] [--json]
 `;
 
 const BOOLEAN_FLAGS = new Set([
@@ -113,7 +113,11 @@ const REPEATABLE_CSV_FLAGS = new Set([
   'non-goals',
   'non-goal',
   'redlines',
+  'topic',
+  'target',
 ]);
+
+const STRICT_IDENT_FLAGS = new Set(['target', 'topic']);
 
 function assignFlag(flags, key, value) {
   if (
@@ -144,7 +148,10 @@ function parseArgs(argv) {
         const key = token.slice(2);
         if (BOOLEAN_FLAGS.has(key)) {
           flags[key] = true;
-        } else if (argv[i + 1] !== undefined) {
+        } else if (
+          argv[i + 1] !== undefined &&
+          !(STRICT_IDENT_FLAGS.has(key) && argv[i + 1].startsWith('--'))
+        ) {
           assignFlag(flags, key, argv[++i]);
         } else {
           flags[key] = true;
@@ -340,9 +347,22 @@ export async function runCli(argv) {
 
     if (cmd === 'skill') {
       if (sub === 'show') {
-        if (flags.refs || flags.all) {
+        if (flags.topic === true) {
+          throw new Error('参数 --topic 缺少选型文档名称（可选：tech | ui | all）');
+        }
+        const refReq = [];
+        if (flags.refs || flags.all) refReq.push('all');
+        if (flags.tech) refReq.push('tech');
+        if (flags.ui) refReq.push('ui');
+        if (flags.topic !== undefined) refReq.push(String(flags.topic));
+        if (rest.length > 0) refReq.push(...rest);
+        const refs = refReq.length > 0 ? getSkillReferences(refReq) : [];
+
+        if (flags.json) {
+          console.log(JSON.stringify({ skill_md: SKILL_MD, references: refs }, null, 2));
+        } else if (refs.length > 0) {
           console.log(
-            `${SKILL_MD.trimEnd()}\n\n---\n\n${formatSkillReferencesText(getSkillReferences('all'))}\n`
+            `${SKILL_MD.trimEnd()}\n\n---\n\n${formatSkillReferencesText(refs)}\n`
           );
         } else {
           console.log(SKILL_MD);
@@ -350,9 +370,12 @@ export async function runCli(argv) {
         return 0;
       }
       if (sub === 'ref' || sub === 'refs' || sub === 'reference' || sub === 'references') {
+        if (flags.topic === true) {
+          throw new Error('参数 --topic 缺少选型文档名称（可选：tech | ui | all）');
+        }
         const requested = [];
         if (rest.length > 0) requested.push(...rest);
-        if (typeof flags.topic === 'string') requested.push(flags.topic);
+        if (flags.topic !== undefined) requested.push(String(flags.topic));
         if (flags.tech) requested.push('tech');
         if (flags.ui) requested.push('ui');
         if (flags.all) requested.push('all');
@@ -365,30 +388,57 @@ export async function runCli(argv) {
         return 0;
       }
       if (sub === 'install') {
+        if (flags.target === true) {
+          throw new Error('参数 --target 缺少目标框架名称（可选：pi | claude | agents）');
+        }
         const root = flags.dir
           ? path.resolve(String(flags.dir))
           : findRepoRoot(process.cwd()) || process.cwd();
-        const target = String(flags.target || rest[0] || 'pi');
-        const dest = installSkill(root, target);
+        const rawTargets = [];
+        if (flags.pi) rawTargets.push('pi');
+        if (flags.claude) rawTargets.push('claude');
+        if (flags.agents) rawTargets.push('agents');
+        if (flags.target !== undefined) {
+          const parsedTargets = splitCsv(flags.target);
+          rawTargets.push(...(parsedTargets && parsedTargets.length > 0 ? parsedTargets : ['']));
+        }
+        for (const r of rest) {
+          const parsedPos = splitCsv(r);
+          rawTargets.push(...(parsedPos && parsedPos.length > 0 ? parsedPos : [r]));
+        }
+        const targets = rawTargets.length > 0 ? Array.from(new Set(rawTargets)) : ['pi'];
+        const installedItems = targets.map((t) => {
+          const dest = installSkill(root, t);
+          return {
+            target: t,
+            skill_path: dest,
+            references_dir: path.join(path.dirname(dest), 'references'),
+          };
+        });
+        const primary = installedItems[installedItems.length - 1];
         if (flags.json) {
           console.log(
             JSON.stringify(
-              {
-                target,
-                skill_path: dest,
-                references_dir: path.join(path.dirname(dest), 'references'),
-              },
+              installedItems.length === 1
+                ? { ...primary, installed: installedItems }
+                : {
+                    ...primary,
+                    targets: installedItems.map((x) => x.target),
+                    installed: installedItems,
+                  },
               null,
               2
             )
           );
         } else {
-          console.log(`已安装 ${target} Skill（含 references 选型手册）: ${dest}`);
+          for (const item of installedItems) {
+            console.log(`已安装 ${item.target} Skill（含 references 选型手册）: ${item.skill_path}`);
+          }
         }
         return 0;
       }
       throw new Error(
-        '用法: spec skill show [--refs] | spec skill ref [<tech|ui|all>] [--json] | spec skill install [<pi|claude|agents>]'
+        '用法: spec skill show [--refs] [--json] | spec skill ref [<tech|ui|all>] [--json] | spec skill install [<pi|claude|agents>] [--pi|--claude|--agents]'
       );
     }
 

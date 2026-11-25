@@ -401,7 +401,7 @@ export function startUiServer(repoRoot, port = 4310) {
             'Content-Type': 'text/html; charset=utf-8',
             'Cache-Control': 'no-store',
             'Content-Security-Policy':
-              "sandbox allow-scripts allow-forms; default-src 'unsafe-inline' data: blob:;",
+              "sandbox allow-scripts allow-forms; default-src 'unsafe-inline' 'unsafe-eval' https: data: blob:; connect-src 'none';",
           });
           res.end(payload.rendered_content || payload.content);
           return;

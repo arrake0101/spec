@@ -22,39 +22,45 @@ export const SKILL_REFERENCE_DEFS = [
 ];
 
 export function getSkillReferences(topic = 'all') {
-  const rawList = Array.isArray(topic) ? topic : [topic ?? 'all'];
+  const isDefaultAll =
+    topic === undefined || topic === null || (Array.isArray(topic) && topic.length === 0);
+  const rawList = isDefaultAll ? ['all'] : Array.isArray(topic) ? topic : [topic];
   const tokens = rawList
     .flatMap((item) => String(item ?? '').split(','))
     .map((s) => s.trim())
     .filter(Boolean);
 
-  const selectedIds = new Set();
   if (tokens.length === 0) {
-    for (const d of SKILL_REFERENCE_DEFS) selectedIds.add(d.id);
-  } else {
-    for (const raw of tokens) {
-      const norm = raw
-        .toLowerCase()
-        .replace(/\\/g, '/')
-        .replace(/^\.\//, '')
-        .replace(/^references\//, '');
-      if (norm === 'all' || norm === '*') {
-        for (const d of SKILL_REFERENCE_DEFS) selectedIds.add(d.id);
-        continue;
-      }
-      const hit = SKILL_REFERENCE_DEFS.find(
-        (d) =>
-          d.id === norm ||
-          d.filename.toLowerCase() === norm ||
-          d.aliases.includes(norm)
-      );
-      if (!hit) {
-        throw new Error(
-          `未知选型参考文档 "${raw}"，可选：tech (tech-stack-guide.md) | ui (ui-stack-guide.md) | all`
-        );
-      }
-      selectedIds.add(hit.id);
+    throw new Error(
+      `未知选型参考文档 "${String(rawList[0] ?? '')}"，可选：tech (tech-stack-guide.md) | ui (ui-stack-guide.md) | all`
+    );
+  }
+
+  const selectedIds = new Set();
+  for (const raw of tokens) {
+    const norm = raw
+      .toLowerCase()
+      .replace(/\\/g, '/')
+      .replace(/\/+/g, '/')
+      .replace(/^\.\//, '')
+      .replace(/^(?:(?:\.pi|\.claude|\.agents)\/)?(?:skills\/spec\/)?references\//, '')
+      .replace(/^docs\//, '');
+    if (norm === 'all' || norm === '*') {
+      for (const d of SKILL_REFERENCE_DEFS) selectedIds.add(d.id);
+      continue;
     }
+    const hit = SKILL_REFERENCE_DEFS.find(
+      (d) =>
+        d.id === norm ||
+        d.filename.toLowerCase() === norm ||
+        d.aliases.includes(norm)
+    );
+    if (!hit) {
+      throw new Error(
+        `未知选型参考文档 "${raw}"，可选：tech (tech-stack-guide.md) | ui (ui-stack-guide.md) | all`
+      );
+    }
+    selectedIds.add(hit.id);
   }
 
   const matchedDefs = SKILL_REFERENCE_DEFS.filter((d) => selectedIds.has(d.id));
