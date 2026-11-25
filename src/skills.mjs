@@ -3,56 +3,53 @@ import path from 'node:path';
 
 export const SKILL_MD = `---
 name: spec
-description: 当用户提出任何新项目、新功能、需求修改或讨论方案时必须首先加载本技能。使用 spec CLI 在对话中将需求拆解落库（含旅程步骤、版本切刀与按功能场景划分的业务状态流转）、一次性汇总全部未决问题请人类一轮拍板、验证回归并在全绿后执行 spec commit 存档。严禁绕过 spec CLI 直接写业务代码或直接编辑 .spec/。
+description: 当用户提出任何新项目、新功能、需求修改或讨论方案时必须首先加载本技能。使用 spec 1.0 CLI 管理脱水后的四大块产品图谱（Charter 产品总纲、Modules/Screens -> Features 两层功能树、按需 Flows 业务闭环、Questions 拍板决策），支持静态原型草图预览、同命令验证自动去重、active 真分波归档与子树跨项目导出 Fork。严禁绕过 spec CLI 直接写业务代码或直接手改 .spec/ 状态库。
 ---
 
-# Spec 协作规程（对话推演 + 六视图实时看图 + 全绿存档）
+# Spec 1.0 协同规程（极简四块图谱 + 原型预览一轮拍板 + 验证去重分波存档）
 
-本项目使用 **\`spec\` CLI**（SQLite 需求图谱）管理需求与验证状态。你通过 CLI 操作需求图谱，人类在对话中与你推演拍板，并在只读伴随工作台（\`spec ui\`）实时看图。
+本项目使用 **\`spec\` CLI (v1.0)** 管理产品边界与验收闭环。核心数据模型（Schema/表字段）和源码物理路径不在 PRD 中手填（彻底告别 \`--files\` 路径维护负担），交由代码层固化。
 
-## 四条铁律（严格按顺序执行）
+## 四大核心板块
 
-1. **收到需求首轮必做：先查图，再把候选需求、功能场景状态图与全部问题一次性落库**
-   - 第一步先执行 \`spec status --json\` 掌握现有已知需求（✅ \`green\` 条目即为当前已知系统）及文件归属。
-   - **不要只在终端空口聊天**：立即用 \`spec req set <ID>\` 将拆解出的候选需求写入图谱，填好：
-     - \`--module\`（代码模块，如 \`core\` / \`ui\` / \`audio\`）
-     - \`--step\`（故事地图横轴阶段，带序号如 \`"1.棋盘与方块"\`、\`"2.移动与旋转"\`）
-     - \`--tier\`（纵轴版本切刀：核心闭环标 \`mvp\`，完整保障标 \`v1\`，锦上添花标 \`v2\`，人类要求砍掉/延后标 \`cut\`）
-     - \`--rule\`（**务必附带 1 个具体数字或状态算账例子**，方便人类一眼验算对错）
-     - \`--deps\`、\`--files\`、\`--test\`
-   - **按「功能场景 (\`--scene\`)」维护业务状态图（首轮与后续加新功能均适用）**：
-     - 凡存在「状态停留 + 事件触发切换」的独立功能场景（例如 \`--scene "对局启停与终局"\`、\`--scene "音效解锁与静音切换"\`、\`--scene "订单支付与退款"\`），每个场景用 3~6 条 \`spec flow set <F-ID> --scene "<功能场景>" --from "..." --to "..." --when "..." --reqs R1,R2\` 录入状态变迁并挂载负责需求。
-     - **边界守则**：纯计算公式或纯数据结构（如棋盘数组模型、得分公式）没有停留态，**不要强凑假状态图**。
-   - **严禁直接手改 \`.spec/state.db\` 或 \`.spec/snapshot.json\`**。
+1. **产品总纲（Charter）**：记录 \`--goal\`（一句话目标）、\`--form <cli|web|desktop>\` 与 \`--note\`（窗口/视觉基调说明）、\`--non-goals\`（明确不做的边界红线）。总纲未填齐时会给出「边界未锁定」提示。
+2. **两层功能模块树（Modules/Screens → Features）**：
+   - **一级节点（\`spec mod set\`）**：\`--kind module\`（纯后台模块）或 \`--kind screen\`（带界面的窗口/页面模块，支持 \`--layout\` 一句话空间分栏与 \`--prototype .spec/prototypes/*.html\` 静态草图预览）。
+   - **二级原子功能（\`spec feat set\`）**：归属 \`--parent <一级ID>\`，定义确定性业务规则 \`--rule\`（复杂计算/阈值附算例，简单交互不凑八股算例）、前置依赖 \`--deps\`、波次计划 \`--plan <active|later|cut>\` 及客观可执行验收命令 \`--verify <命令>\`（\`active\` 节点必填）。
+3. **业务闭环（Flows，按需启用，无状态工具允许为空）**：按 \`--scene\` 录入状态变迁（\`--from\`、\`--to\`、\`--when\`、\`--features\`，终态可标 \`--terminal\`）。系统自动检查：① 非终态有入无出的死胡同/孤岛态；② 每条流转边是否至少有 1 个有效功能节点承接。
+4. **拍板决策（Questions）**：阻塞对应模块或功能的未决问题（\`spec q add\` / \`spec q resolve\`）。存在 \`open\` 问题或无 \`active\` 功能时硬拦截业务源码写入（\`can_code = false\`），但在拍板前允许编写 \`.spec/prototypes/*.html\` 供人类在工作台预览界面草图。
 
-2. **严禁“挤牙膏”式逐个提问！必须一次性想透、批量登记、一轮问完**
-   - 收到新需求或追加功能时，先把技术栈、玩法/业务边界、异常与持久化策略等**所有关键分歧一次性想全**（聚焦真正影响架构或体验的 2~4 个关键决策；琐碎实现细节直接选最佳实践写进 \`--rule\`，别拿小事烦人类）。
-   - **批量执行完所有 \`spec q add Q1 ...\`、\`Q2 ...\` 后，在同一条回复里按编号汇总一次性问完**：
-     - 每道题必须给出清晰的选项并标明 \`(A) ...（推荐）\`。
-     - 末尾提示人类可直接简短回复（如 **「全按推荐，开干」** 或 **「Q1:A Q2:B，开干」**）一轮拍板。
-   - **一轮拍板即开工**：人类答复后，立即批量执行 \`spec q resolve\`（及必要的 \`spec req set\` / \`--tier cut\` 调整）；**除非人类的回答主动引入了全新的功能范围，否则严禁答完一题又挤出一题新问题！**
-   - 只要 \`spec status\` 显示 \`can_code: false\`，或人类尚未确认同意开工，**严禁创建或修改任何业务源码与测试文件**。
+## 四步标准协同流
 
-3. **按图施工，新老测试全绿才算验证通过**
-   - 按 \`next_ready\` 拓扑顺序编写源码与测试，完成后执行 \`spec verify\`。
-   - 若新改动触碰了老需求的源码文件，\`spec\` 会自动把老需求标为 \`🟠 stale\`（需重跑回归）；必须连同受牵连的老需求一起跑通 \`spec verify\` 全部回到 \`✅ green\`。
-
-4. **每波闭环执行 \`spec commit\` 存档（自动绑定本波拍板决策）**
-   - 当本轮全部有效需求均为 \`✅ green\`（\`can_commit: true\`）后，执行 \`spec commit -m "<本轮简明摘要>"\` 自动保存 Git 存档（系统会自动把本波拍板的 \`Q\` 决策与该次 Git 提交绑定归档），然后再向人类汇报完工。
+1. **初始化或查图，首轮把四块草稿一次性落库**
+   - 先执行 \`spec status --json\`（未初始化则 \`spec init --agents\`）。
+   - 依次落库 \`spec charter set\`、一级模块/界面 \`spec mod set\`（若含关键界面可先写 \`.spec/prototypes/*.html\` 静态原型草图）、二级原子功能 \`spec feat set\`、按需状态闭环 \`spec flow set\`。
+2. **一次性汇总登记未决问题，请人类一轮拍板（严禁挤牙膏逐个问！）**
+   - 将真正影响架构、视觉布局或业务边界的 2~4 个分歧一次性通过 \`spec q add Q1 ...\` 落库，每题给出推荐项并在一轮内请人类拍板。
+3. **结清问题后按拓扑施工，自动去重跑通验证**
+   - 人类确认后立即批量 \`spec q resolve\`（延后项设 \`spec feat set <ID> --plan later\`，砍掉项设 \`--plan cut\`）。
+   - 按 \`next_ready\` 顺序编写源码与测试后运行 \`spec verify\`（同一次运行中完全相同的 \`--verify\` 命令自动合并只跑 1 次并共享结果）。
+4. **真分波归档（\`spec commit\`）**
+   - 只要本波全部 \`plan=active\` 功能跑绿且无未决问题即可执行 \`spec commit -m "<本波摘要>"\` 归档；\`later\` 与 \`cut\` 节点留在树中备忘，绝不阻塞当前波次提交。
 
 ## 常用命令速查
 
 \`\`\`bash
-spec status --focus --json
-spec req set R1 --module core --step "1.基础模型" --tier mvp --title "棋盘与方块模型" --rule "10x20棋盘... 例子：I形横放占(0,0)..(3,0)" --files src/core/board.ts --test "npx vitest run tests/board.test.ts"
-spec req set R8 --tier cut    # 将某条非核心需求设为延后不做（保留在故事地图备忘且不阻塞存档）
-spec flow set F1 --scene "对局启停与终局" --from "idle" --to "playing" --when "按下开始或移动键" --reqs R7,R8
-spec flow set F5 --scene "音效解锁与静音切换" --from "suspended" --to "unmuted" --when "首次按键触发 resume()" --reqs R10,R12
-spec q add Q1 --ask "技术栈选型？(A) TS + Vite + Canvas + Vitest（推荐） (B) 单文件原生 JS" --blocks R1,R8
-spec q add Q2 --ask "玩法范围？(A) 含 SRS 踢墙 + Hold + 幽灵（推荐） (B) 极简无 Hold" --blocks R4,R7
-spec q resolve Q1 --answer "A TS + Vite + Canvas + Vitest"
+spec init --agents
+spec charter set --goal "轻量级 SSH 节点体检与凭据工作台" --form desktop --note "1280x800 亮色双栏零横向溢出" --non-goals "不做多租户SaaS,不做移动端"
+spec mod set M1 --kind module --title "加密凭据库" --resp "负责 SSH 密码与私钥本地加密存取"
+spec mod set S1 --kind screen --title "主控工作台" --resp "商家文本提取复核与体检看板" --layout "左导航栏 + 中部主机卡片流 + 右侧体检抽屉" --prototype .spec/prototypes/workbench.html
+spec feat set F1 --parent M1 --title "AES-GCM 凭据入库" --rule "明文仅在确认保存时加密写入 SQLite 并清空内存" --plan active --verify "npm test"
+spec feat set F2 --parent S1 --title "商家文本正则提取与人工复核" --rule "识别非22端口(-p 42370)，提取后仅填表单不自动入库" --deps F1 --plan active --verify "npm run build && npm test"
+spec feat set F3 --parent S1 --title "批量导出报表" --plan later
+spec flow set FL1 --scene "主机开荒闭环" --from "待提取" --to "待人工复核" --when "粘贴文本点击提取" --features F2
+spec flow set FL2 --scene "主机开荒闭环" --from "待人工复核" --to "已入库" --when "核对无误点击保存" --features F1,F2 --terminal
+spec q add Q1 --ask "主界面默认主题？(A) 亮色优先双栏（推荐） (B) 纯暗色终端风" --blocks S1
+spec q resolve Q1 --answer "A 亮色优先双栏"
 spec verify
-spec commit -m "完成核心闭环"
+spec commit -m "完成凭据加密与工作台首波闭环"
+spec export --module S1 -o workbench.spec-pack.json
+spec import workbench.spec-pack.json --prefix WB
 \`\`\`
 `;
 
@@ -67,13 +64,13 @@ const AGENTS_BLOCK_END = '<!-- spec:end -->';
 
 function buildAgentsBlock(skillRelPath) {
   return `${AGENTS_BLOCK_START}
-## Spec 需求状态图谱规约（必读）
+## Spec 1.0 产品图谱协同规约（必读）
 
-本项目通过 \`spec\` CLI 管理全部需求拆解、依赖追踪、回归验证与 Git 波次存档。
+本项目通过 \`spec\` CLI (v1.0) 管理产品总纲（Charter）、两层功能模块树（Modules/Screens → Features）、按需业务状态闭环（Flows）、拍板决策（Questions）与 Git 波次存档。
 
 1. **首轮必读技能**：收到任何新功能、需求讨论或代码修改请求时，**必须先读取 [\`${skillRelPath}\`](${skillRelPath})** 并执行 \`spec status --json\`。
-2. **先落图对齐、后写码**：严禁绕过 \`spec\` 直接编写业务源码。必须先用 \`spec req set\` 将候选需求落图，对存在状态切换的功能场景用 \`spec flow set --scene "<功能场景>"\` 维护状态流转（纯计算公式不强凑状态图）。
-3. **一次性汇总提问（严禁挤牙膏逐个问）**：把本轮所有关键分歧（2~4 题，每题附推荐项 A）一次性通过 \`spec q add\` 批量落库，并在同一条回复里编号汇总请人类一轮拍板；人类答复后立即批量 \`spec q resolve\` 并编码验证，全绿后执行 \`spec commit -m "..."\` 存档。
+2. **极简四块先落图、后写码**：严禁绕过 \`spec\` 直接编写业务源码或手改 \`.spec/state.db\`。先用 \`spec charter set\`、\`spec mod set\`、\`spec feat set\`（无需手填 \`--files\`）与按需 \`spec flow set\` 落库图谱；涉及界面时可先在 \`.spec/prototypes/*.html\` 生成静态原型草图供工作台预览。
+3. **一轮拍板与分波归档**：把关键分歧一次性通过 \`spec q add\` 汇总请人类一轮拍板；结清（\`spec q resolve\`）后施工并执行 \`spec verify\`（同命令自动合并去重），所有 \`active\` 功能跑绿后执行 \`spec commit -m "..."\` 存档（\`later\` / \`cut\` 节点不阻塞当前波次提交）。
 ${AGENTS_BLOCK_END}`;
 }
 

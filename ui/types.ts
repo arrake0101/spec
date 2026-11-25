@@ -1,7 +1,43 @@
 import type { ComponentType } from 'react';
 import type { LucideIcon } from 'lucide-react';
 
-export type ReqState =
+export type CharterForm = '' | 'cli' | 'web' | 'desktop';
+
+export interface CharterInfo {
+  goal: string;
+  form: CharterForm;
+  form_note: string;
+  non_goals: string[];
+  is_locked: boolean;
+  updated_at: string | null;
+}
+
+export type ModuleKind = 'module' | 'screen';
+
+export interface ModuleItem {
+  id: string;
+  title: string;
+  kind: ModuleKind;
+  responsibility: string;
+  layout: string;
+  prototype: string;
+  prototype_exists: boolean;
+  created_at: string;
+  updated_at: string;
+  feature_ids: string[];
+  active_count: number;
+  green_count: number;
+  later_count: number;
+  cut_count: number;
+  blocking_questions: string[];
+  added_commit_index: number | null;
+  added_commit_sha: string | null;
+  in_current_wave: boolean;
+}
+
+export type FeaturePlan = 'active' | 'later' | 'cut';
+
+export type FeatureState =
   | 'green'
   | 'question'
   | 'waiting'
@@ -9,9 +45,8 @@ export type ReqState =
   | 'building'
   | 'stale'
   | 'failed'
+  | 'later'
   | 'cut';
-
-export type ReqTier = 'mvp' | 'v1' | 'v2' | 'cut';
 
 export interface LastVerifyInfo {
   passed: boolean;
@@ -22,30 +57,30 @@ export interface LastVerifyInfo {
   output_excerpt: string;
 }
 
-export interface ReqItem {
+export interface FeatureItem {
   id: string;
+  parent_id: string;
+  parent_title: string;
+  parent_kind: ModuleKind;
   title: string;
-  module: string;
-  step: string;
-  tier: ReqTier;
   rule: string;
   deps: string[];
   dependents: string[];
-  files: string[];
-  test_cmd: string;
-  req_hash: string;
+  plan: FeaturePlan;
+  verify_cmd: string;
+  feat_hash: string;
   created_at: string;
   updated_at: string;
-  state: ReqState;
+  state: FeatureState;
   waiting_on: string[];
   stale_reason: string;
   blocking_questions: string[];
   last_verify: LastVerifyInfo | null;
   wave: number;
   in_focus: boolean;
-  added_commit_index?: number | null;
-  added_commit_sha?: string | null;
-  in_current_wave?: boolean;
+  added_commit_index: number | null;
+  added_commit_sha: string | null;
+  in_current_wave: boolean;
 }
 
 export interface QuestionItem {
@@ -60,14 +95,22 @@ export interface QuestionItem {
   commit_index?: number | null;
 }
 
+export interface FlowWarning {
+  kind: 'dead_end' | 'island' | 'unbacked_edge' | 'later_only_edge';
+  scene: string;
+  state?: string;
+  flow_id?: string;
+  message: string;
+}
+
 export interface FlowItem {
   id: string;
-  scene?: string;
-  entity: string;
+  scene: string;
   from_state: string;
   to_state: string;
   trigger_event: string;
-  reqs: string[];
+  features: string[];
+  is_terminal: boolean;
 }
 
 export interface GitCommitItem {
@@ -77,8 +120,10 @@ export interface GitCommitItem {
   subject: string;
   committed_at: string;
   decision_ids: string[];
-  added_req_ids: string[];
-  req_ids: string[];
+  added_module_ids: string[];
+  added_feature_ids: string[];
+  updated_feature_ids: string[];
+  active_feature_ids: string[];
 }
 
 export interface GitOverview {
@@ -89,28 +134,20 @@ export interface GitOverview {
   dirty_count: number;
   commits: GitCommitItem[];
   uncommitted_question_ids: string[];
-  uncommitted_req_ids: string[];
-}
-
-export interface ModuleStat {
-  name: string;
-  total: number;
-  green: number;
-  req_ids: string[];
-}
-
-export interface FileCouplingItem {
-  file: string;
-  module: string;
-  req_ids: string[];
-  is_hotspot: boolean;
+  uncommitted_module_ids: string[];
+  uncommitted_feature_ids: string[];
 }
 
 export interface ProjectState {
+  schema_version: number;
+  is_legacy?: boolean;
   repo_root: string;
   can_code: boolean;
   code_block_reason: string;
   can_commit: boolean;
+  charter: CharterInfo;
+  charter_warnings: string[];
+  flow_warnings: FlowWarning[];
   broken_warnings: string[];
   summary: {
     total: number;
@@ -122,16 +159,17 @@ export interface ProjectState {
     building: number;
     stale: number;
     failed: number;
+    later: number;
     cut: number;
+    module_count: number;
+    screen_count: number;
   };
   next_ready: string[];
   open_questions: QuestionItem[];
   questions: QuestionItem[];
-  reqs: ReqItem[];
-  all_reqs_count: number;
-  modules: ModuleStat[];
-  steps: string[];
-  file_coupling: FileCouplingItem[];
+  modules: ModuleItem[];
+  features: FeatureItem[];
+  all_features_count: number;
   flows: FlowItem[];
   git?: GitOverview;
   etag?: string;
@@ -145,40 +183,36 @@ export interface StateApiEnvelope extends Partial<ProjectState> {
   available_repos?: string[];
 }
 
+export interface PrototypePayload {
+  exists: boolean;
+  repo_root: string;
+  path: string;
+  content: string;
+  rendered_content?: string;
+  size: number;
+  mime_type: string;
+  updated_at: string | null;
+  error?: string;
+}
+
 declare global {
   interface Window {
     sidecar?: {
       conversationId?: string;
       fetch?: typeof fetch;
+      onWorkspaceChange?: (listener: (uris: string[]) => void) => () => void;
     };
   }
 }
 
-export interface DbTableColumn {
-  name: string;
-  type: string;
-  notnull: boolean;
-  pk: boolean;
-  default_value: string | null;
-}
-
-export interface DbTableDump {
-  name: string;
-  row_count: number;
-  columns: DbTableColumn[];
-  rows: Array<Record<string, unknown>>;
-}
-
-export interface DbInspection {
-  db_path: string;
-  tables: DbTableDump[];
-}
-
 export interface ViewProps {
   project: ProjectState;
-  visibleReqs: ReqItem[];
-  selectedReqId: string | null;
-  onSelectReq: (id: string | null) => void;
+  visibleFeatures: FeatureItem[];
+  selectedFeatureId: string | null;
+  onSelectFeature: (id: string | null) => void;
+  focusedScreenId?: string | null;
+  onJumpToScreen?: (screenId: string) => void;
+  onJumpToBlueprint?: () => void;
 }
 
 export interface ViewDefinition {

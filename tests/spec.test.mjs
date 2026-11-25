@@ -1,35 +1,52 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, it } from 'node:test';
-import { initDatabase, inspectDatabaseTables } from '../src/db.mjs';
+import { hasTable, initDatabase, inspectDatabaseTables } from '../src/db.mjs';
 import {
   addQuestion,
   commitWave,
   computeStatus,
-  removeReq,
+  exportSpecPack,
+  importSpecPack,
+  removeModule,
   resolveQuestion,
+  setCharter,
+  upsertFeature,
   upsertFlow,
-  upsertReq,
-  verifyReqs,
+  upsertModule,
+  verifyFeatures,
 } from '../src/engine.mjs';
-import { startUiServer } from '../src/server.mjs';
+import { readPrototypePayload, startUiServer } from '../src/server.mjs';
+import { dedupeRepoPaths } from '../src/registry.mjs';
 import { runCli } from '../src/cli.mjs';
 
+const PLUGIN_GATE_SCRIPT = 'C:/Users/Arrake/.gemini/config/plugins/spec/hooks/spec-gate.mjs';
 const tempDirs = [];
 
-function makeTempDir(prefix = 'spec-v3-') {
+function makeTempDir(prefix = 'spec-test-') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   tempDirs.push(dir);
   return dir;
 }
 
-function writeFile(root, rel, content) {
+function writeDiskFile(root, rel, content) {
   const abs = path.join(root, rel);
   fs.mkdirSync(path.dirname(abs), { recursive: true });
   fs.writeFileSync(abs, content, 'utf8');
+  return abs;
+}
+
+function invokeSpecGate(mode, payload) {
+  const res = spawnSync(process.execPath, [PLUGIN_GATE_SCRIPT, mode], {
+    input: JSON.stringify(payload),
+    encoding: 'utf8',
+  });
+  assert.equal(res.status, 0, `spec-gate exited ${res.status}: ${res.stderr}`);
+  return JSON.parse(res.stdout || '{}');
 }
 
 afterEach(() => {
@@ -39,190 +56,930 @@ afterEach(() => {
   }
 });
 
-describe('spec v0.3 — 5-Stage Lifecycle + StoryMap + Domain Statechart + Silent Git Checkpoint', () => {
-  it('tracks full lifecycle (question -> waiting -> ready -> building -> green + cut + stale) and flows', async () => {
+describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + Wave Commit + Subtree Fork', () => {
+  it('enforces Charter meta-constraints, Module/Screen -> Feature tree, verify_cmd dedup, and non-blocking later/cut wave commits', async () => {
     const dir = makeTempDir();
-    const initCode = await runCli(['init', '--pi', '--dir', dir, '--json']);
+    const initCode = await runCli(['init', '--agents', '--dir', dir, '--json']);
     assert.equal(initCode, 0);
     assert.equal(fs.existsSync(path.join(dir, 'AGENTS.md')), true);
 
-    // Empty DB blocks coding
-    assert.equal(computeStatus(dir).can_code, false);
-
-    upsertReq(dir, {
-      id: 'R1',
-      step: '1.基础模型',
-      tier: 'mvp',
-      title: '商品计价',
-      rule: '默认原价 199 元',
-      files: ['src/core/pricing.ts'],
-      test_cmd: 'node -e "process.exit(0)"',
-    });
-    upsertReq(dir, {
-      id: 'R2',
-      step: '2.结算开课',
-      tier: 'mvp',
-      title: '单买支付',
-      deps: ['R1'],
-      files: ['src/pay/checkout.ts'],
-      test_cmd: 'node -e "process.exit(0)"',
-    });
-    upsertReq(dir, {
-      id: 'R3',
-      step: '3.运营增强',
-      tier: 'cut',
-      title: '短信催付',
-      deps: ['R2'],
-      files: ['src/notify/sms.ts'],
-      test_cmd: 'node -e "process.exit(1)"',
-    });
-
-    addQuestion(dir, { id: 'Q1', ask: '金额单位用分还是元？', blocks: ['R1'] });
-
-    // R1 = question, R2 = waiting (waiting on R1), R3 = cut
+    // 1. Empty project: coding blocked & Charter unlocked warning emitted
     let st = computeStatus(dir);
     assert.equal(st.can_code, false);
-    assert.equal(st.reqs.find((r) => r.id === 'R1').state, 'question');
-    assert.equal(st.reqs.find((r) => r.id === 'R2').state, 'waiting');
-    assert.deepEqual(st.reqs.find((r) => r.id === 'R2').waiting_on, ['R1']);
-    assert.equal(st.reqs.find((r) => r.id === 'R3').state, 'cut');
+    assert.equal(st.charter.is_locked, false);
+    assert.equal(st.charter_warnings.length, 1);
+    assert.match(st.charter_warnings[0], /边界未锁定/);
 
-    // Resolve Q1 -> R1 becomes `ready`, R2 stays `waiting`!
-    resolveQuestion(dir, 'Q1', '统一使用分');
+    // Partial charter still warns about missing fields
+    setCharter(dir, { goal: '轻量级 SSH 节点体检工作台' });
     st = computeStatus(dir);
-    assert.equal(st.can_code, true);
-    assert.equal(st.reqs.find((r) => r.id === 'R1').state, 'ready');
-    assert.equal(st.reqs.find((r) => r.id === 'R2').state, 'waiting');
+    assert.equal(st.charter.is_locked, false);
+    assert.equal(st.charter_warnings.length, 1);
+    assert.match(st.charter_warnings[0], /产品形态/);
 
-    // Wait 15ms then create src/core/pricing.ts -> R1 automatically jumps to `building`!
-    await new Promise((r) => setTimeout(r, 15));
-    writeFile(dir, 'src/core/pricing.ts', 'export const price = () => 19900;\n');
-    st = computeStatus(dir);
-    assert.equal(st.reqs.find((r) => r.id === 'R1').state, 'building');
-
-    // Verify only R1 -> R1 becomes `green`, which automatically unlocks R2 from `waiting` to `ready`!
-    verifyReqs(dir, { targetId: 'R1' });
-    st = computeStatus(dir);
-    assert.equal(st.reqs.find((r) => r.id === 'R1').state, 'green');
-    assert.equal(st.reqs.find((r) => r.id === 'R2').state, 'ready');
-
-    // Register domain flow
-    upsertFlow(dir, {
-      id: 'F1',
-      entity: '订单',
-      from_state: '待支付',
-      to_state: '已结算',
-      trigger_event: '完成付款回调',
-      reqs: ['R1', 'R2'],
+    // Lock full charter
+    setCharter(dir, {
+      form: 'desktop: 1280x800 亮色双栏零溢出',
+      non_goals: ['不做多租户SaaS', '不做移动端适配'],
     });
-    assert.equal(computeStatus(dir).flows.length, 1);
+    st = computeStatus(dir);
+    assert.equal(st.charter.form, 'desktop');
+    assert.equal(st.charter.form_note, '1280x800 亮色双栏零溢出');
+    assert.equal(st.charter.is_locked, true);
+    assert.equal(st.charter_warnings.length, 0);
 
-    // Verify remaining active reqs (R2; note R3 is `cut` so skipped and does NOT block commit!)
-    writeFile(dir, 'src/pay/checkout.ts', 'export const pay = () => true;\n');
-    const vAll = verifyReqs(dir);
-    assert.equal(vAll.all_passed, true);
-    assert.equal(vAll.can_commit, true);
+    // 2. Reject deprecated --files and req command
+    upsertModule(dir, {
+      id: 'M1',
+      kind: 'module',
+      title: '凭据加密模块',
+      responsibility: '本地 AES-GCM 凭据加密存取',
+    });
+    upsertModule(dir, {
+      id: 'S1',
+      kind: 'screen',
+      title: '主机开荒工作台',
+      responsibility: '商家文本提取复核与白盒体检',
+      layout: '左导航 + 中部提取表单 + 右侧步骤抽屉',
+      prototype: 'workbench.html',
+    });
 
-    const c1 = commitWave(dir, { message: '完成 MVP 闭环' });
+    assert.throws(
+      () =>
+        upsertFeature(dir, {
+          id: 'F_BAD',
+          parent_id: 'M1',
+          title: '手填文件报错',
+          files: ['src/foo.ts'],
+          verify_cmd: 'echo ok',
+        }),
+      /移除手填 --files/
+    );
+
+    assert.throws(
+      () =>
+        upsertFeature(dir, {
+          id: 'F_NO_VERIFY',
+          parent_id: 'M1',
+          title: '缺少验收命令报错',
+          plan: 'active',
+        }),
+      /必须提供客观可执行验收命令/
+    );
+
+    assert.throws(
+      () =>
+        upsertModule(dir, {
+          id: 'S_TRAVERSAL',
+          kind: 'screen',
+          title: '非法原型路径',
+          prototype: '../../outside.html',
+        }),
+      /禁止路径穿越/
+    );
+
+    // 3. Create active, later, and cut features sharing identical verify_cmd
+    const counterFile = path.join(dir, 'verify-runs.txt').replace(/\\/g, '/');
+    const sharedVerifyCmd = `node -e "const fs=require('fs'); const p='${counterFile}'; const n=fs.existsSync(p)?Number(fs.readFileSync(p,'utf8')):0; fs.writeFileSync(p,String(n+1));"`;
+
+    upsertFeature(dir, {
+      id: 'F1',
+      parent_id: 'M1',
+      title: 'AES-GCM 凭据入库',
+      rule: '仅在确认保存时加密落库',
+      plan: 'active',
+      verify_cmd: sharedVerifyCmd,
+    });
+    upsertFeature(dir, {
+      id: 'F2',
+      parent_id: 'S1',
+      title: '商家文本非22端口提取',
+      rule: '解析 ssh root@host -p 42370 提取端口 42370',
+      deps: ['F1'],
+      plan: 'active',
+      verify_cmd: sharedVerifyCmd,
+    });
+    upsertFeature(dir, {
+      id: 'F3',
+      parent_id: 'S1',
+      title: '提取结果人工复核显隐掩码',
+      rule: '密码默认掩码，点击切换显隐',
+      deps: ['F2'],
+      plan: 'active',
+      verify_cmd: `  ${sharedVerifyCmd}  `,
+    });
+    upsertFeature(dir, {
+      id: 'F4',
+      parent_id: 'S1',
+      title: '批量 CSV 导出报表',
+      rule: '后续波次支持导出体检汇总',
+      deps: ['F2'],
+      plan: 'later',
+      // No verify_cmd required for `later`!
+    });
+    upsertFeature(dir, {
+      id: 'F5',
+      parent_id: 'M1',
+      title: '云端同步备份',
+      plan: 'cut',
+      verify_cmd: 'node -e "process.exit(1)"',
+    });
+
+    // Cycle check
+    assert.throws(
+      () => upsertFeature(dir, { id: 'F1', deps: ['F3'] }),
+      /依赖存在循环/
+    );
+
+    // 4. Question blocking Screen S1 blocks both F2 and F3 (and sets can_code = false)
+    addQuestion(dir, {
+      id: 'Q1',
+      ask: '工作台默认主题？(A) 亮色优先 (B) 纯暗色',
+      blocks: ['S1'],
+    });
+    st = computeStatus(dir);
+    assert.equal(st.can_code, false);
+    assert.equal(st.features.find((f) => f.id === 'F1').state, 'ready');
+    assert.equal(st.features.find((f) => f.id === 'F2').state, 'question');
+    assert.equal(st.features.find((f) => f.id === 'F3').state, 'question');
+    assert.equal(st.features.find((f) => f.id === 'F4').state, 'later');
+    assert.equal(st.features.find((f) => f.id === 'F5').state, 'cut');
+
+    // Test spec-gate PreToolUse hook while Q1 is open (`can_code = false`):
+    // (a) Writing .spec/prototypes/workbench.html MUST be allowed before formal coding!
+    const protoAbs = path.join(dir, '.spec', 'prototypes', 'workbench.html');
+    const gateProto = invokeSpecGate('pre-tool', {
+      workspacePaths: [dir],
+      toolCall: { args: { Path: protoAbs } },
+    });
+    assert.equal(gateProto.decision, 'allow');
+    writeDiskFile(dir, '.spec/prototypes/workbench.html', '<!doctype html><h1>Workbench Prototype</h1>');
+
+    // (b) Writing .spec/snapshot.json manually MUST be denied!
+    const gateSnap = invokeSpecGate('pre-tool', {
+      workspacePaths: [dir],
+      toolCall: { args: { Path: path.join(dir, '.spec', 'snapshot.json') } },
+    });
+    assert.equal(gateSnap.decision, 'deny');
+
+    // (c) Writing business code src/app.js while Q1 is open MUST be denied!
+    const gateCodeBlocked = invokeSpecGate('pre-tool', {
+      workspacePaths: [dir],
+      toolCall: { args: { Path: path.join(dir, 'src', 'app.js') } },
+    });
+    assert.equal(gateCodeBlocked.decision, 'deny');
+
+    // Resolve Q1 -> coding unlocked!
+    resolveQuestion(dir, 'Q1', 'A 亮色优先');
+    const gateCodeAllowed = invokeSpecGate('pre-tool', {
+      workspacePaths: [dir],
+      toolCall: { args: { Path: path.join(dir, 'src', 'app.js') } },
+    });
+    assert.equal(gateCodeAllowed.decision, 'allow');
+    writeDiskFile(dir, 'src/app.js', 'export const ok = true;\n');
+
+    // 5. Verify deduplication: 3 active features share `sharedVerifyCmd` -> executes ONLY ONCE!
+    const vRes = verifyFeatures(dir);
+    assert.equal(vRes.all_passed, true);
+    assert.equal(vRes.verified_count, 3);
+    assert.equal(vRes.unique_commands_run, 1);
+    assert.equal(vRes.deduplicated_count, 2);
+    assert.equal(fs.readFileSync(counterFile, 'utf8'), '1');
+    assert.equal(vRes.can_commit, true);
+
+    // 6. Wave 1 commit succeeds even though F4 is `later` (unverified) and F5 is `cut`!
+    const c1 = commitWave(dir, { message: '完成凭据入库与提取复核首波闭环' });
     assert.equal(c1.committed, true);
     assert.deepEqual(c1.wave_decisions, ['Q1']);
+    assert.deepEqual(c1.added_modules, ['M1', 'S1']);
+    assert.deepEqual(c1.added_features, ['F1', 'F2', 'F3', 'F4', 'F5']);
 
-    // Wave 2: Add new feature scenario (--scene) + Q2 -> verify wave-decision binding across commits!
-    upsertReq(dir, {
-      id: 'R4',
-      module: 'audio',
-      step: '4.音效反馈',
-      tier: 'v1',
-      title: '付款成功提示音',
-      deps: ['R2'],
-      files: ['src/audio/sfx.ts'],
-      test_cmd: 'node -e "process.exit(0)"',
+    // 7. Wave 2: Promote F4 from `later` -> `active` + add Q2 -> commit Wave 2
+    upsertFeature(dir, {
+      id: 'F4',
+      plan: 'active',
+      verify_cmd: 'node -e "process.exit(0)"',
     });
-    upsertFlow(dir, {
-      id: 'F2',
-      scene: '音效解锁与静音切换',
-      from_state: 'suspended',
-      to_state: 'unmuted',
-      trigger_event: '首次点击交互解锁',
-      reqs: ['R4'],
+    addQuestion(dir, {
+      id: 'Q2',
+      ask: 'CSV 编码格式？(A) UTF-8 BOM (B) 纯 UTF-8',
+      blocks: ['F4'],
     });
-    addQuestion(dir, { id: 'Q2', ask: '提示音采用 WebAudio 合成还是音频文件？', blocks: ['R4'] });
 
     st = computeStatus(dir);
-    assert.equal(st.git.total_commits, 1);
-    assert.deepEqual(st.git.commits[0].decision_ids, ['Q1']);
-    assert.deepEqual(st.git.commits[0].added_req_ids, ['R1', 'R2', 'R3']);
+    assert.equal(st.can_code, false);
+    assert.equal(st.can_commit, false);
     assert.deepEqual(st.git.uncommitted_question_ids, ['Q2']);
-    assert.deepEqual(st.git.uncommitted_req_ids, ['R4']);
-    assert.equal(st.reqs.find((r) => r.id === 'R1').added_commit_index, 1);
-    assert.equal(st.reqs.find((r) => r.id === 'R4').added_commit_index, null);
-    assert.equal(st.flows.find((f) => f.id === 'F2').scene, '音效解锁与静音切换');
 
-    resolveQuestion(dir, 'Q2', 'WebAudio 实时合成');
-    writeFile(dir, 'src/audio/sfx.ts', 'export const ding = () => true;\n');
-    verifyReqs(dir);
+    resolveQuestion(dir, 'Q2', 'A UTF-8 BOM');
+    writeDiskFile(dir, 'src/csv.js', 'export const csv = () => "\\uFEFFid,name";\n');
+    const v2 = verifyFeatures(dir);
+    assert.equal(v2.all_passed, true);
+    assert.equal(v2.verified_count, 1); // Only F4 needed verification!
 
-    const c2 = commitWave(dir, { message: '新增付款成功提示音' });
+    const c2 = commitWave(dir, { message: '第二波完成 CSV 报表导出' });
     assert.equal(c2.committed, true);
     assert.deepEqual(c2.wave_decisions, ['Q2']);
-    assert.deepEqual(c2.added_reqs, ['R4']);
+    assert.deepEqual(c2.updated_features, ['F4']);
 
     st = computeStatus(dir);
     assert.equal(st.git.total_commits, 2);
-    assert.equal(st.git.dirty_count, 0);
-    assert.deepEqual(st.git.uncommitted_question_ids, []);
-    assert.deepEqual(st.git.uncommitted_req_ids, []);
-    // commits are newest-first (#2 then #1)
-    assert.equal(st.git.commits[0].index, 2);
     assert.deepEqual(st.git.commits[0].decision_ids, ['Q2']);
-    assert.deepEqual(st.git.commits[0].added_req_ids, ['R4']);
-    assert.equal(st.git.commits[1].index, 1);
     assert.deepEqual(st.git.commits[1].decision_ids, ['Q1']);
-    assert.deepEqual(st.git.commits[1].added_req_ids, ['R1', 'R2', 'R3']);
-    assert.equal(st.reqs.find((r) => r.id === 'R4').added_commit_index, 2);
-
-    const dbDump = inspectDatabaseTables(dir);
-    assert.deepEqual(
-      dbDump.tables.map((t) => t.name),
-      ['reqs', 'req_deps', 'questions', 'verifications', 'flows']
-    );
   });
 
-  it('upgrades legacy databases seamlessly and serves UI + /api/state + /api/db', async () => {
-    const dir = makeTempDir('spec-legacy-');
-    const legacyDir = path.join(dir, '.specflow');
-    fs.mkdirSync(legacyDir, { recursive: true });
-    const legacyDb = new DatabaseSync(path.join(legacyDir, 'state.db'));
+  it('validates Flow meta-constraints (dead-end non-terminal states, islands, and unbacked edges)', () => {
+    const dir = makeTempDir('spec-flows-');
+    initDatabase(dir);
+    setCharter(dir, {
+      goal: '订单流转测试',
+      form: 'web',
+      non_goals: ['不做跨境结算'],
+    });
+    upsertModule(dir, { id: 'M_ORD', title: '订单引擎' });
+    upsertFeature(dir, {
+      id: 'F_CREATE',
+      parent_id: 'M_ORD',
+      title: '创建订单',
+      verify_cmd: 'node -e "process.exit(0)"',
+    });
+    upsertFeature(dir, {
+      id: 'F_CUT',
+      parent_id: 'M_ORD',
+      title: '已砍掉催付',
+      plan: 'cut',
+    });
+
+    // Case 1: Half-drawn flow `draft -> validating` (non-terminal dead end!) + unbacked edge `FL_UNBACKED`
+    upsertFlow(dir, {
+      id: 'FL1',
+      scene: '订单支付',
+      from_state: 'draft',
+      to_state: 'validating',
+      trigger_event: '提交校验',
+      features: ['F_CREATE'],
+    });
+    upsertFlow(dir, {
+      id: 'FL2',
+      scene: '订单支付',
+      from_state: 'validating',
+      to_state: 'paying',
+      trigger_event: '风控通过',
+      features: ['F_CUT'], // Only bound to a `cut` feature -> unbacked!
+    });
+
+    let st = computeStatus(dir, { includeGit: false });
+    assert.equal(
+      st.flow_warnings.some((w) => w.kind === 'dead_end' && w.state === 'paying'),
+      true,
+      'Expected dead_end warning on non-terminal sink state `paying`'
+    );
+    assert.equal(
+      st.flow_warnings.some((w) => w.kind === 'unbacked_edge' && w.flow_id === 'FL2'),
+      true,
+      'Expected unbacked_edge warning when bound only to cut feature'
+    );
+
+    // Fix FL2 feature binding and add terminal edge `paying -> paid --terminal`
+    upsertFlow(dir, {
+      id: 'FL2',
+      features: ['F_CREATE'],
+    });
+    upsertFlow(dir, {
+      id: 'FL3',
+      scene: '订单支付',
+      from_state: 'paying',
+      to_state: 'paid_custom_state',
+      trigger_event: '回调成功',
+      features: ['F_CREATE'],
+      is_terminal: true,
+    });
+
+    // Also add a resident toggle cycle (`unmuted <-> muted`) -> should NOT trigger dead-end false positives!
+    upsertFlow(dir, {
+      id: 'FL_MUTE_1',
+      scene: '静音切换',
+      from_state: 'unmuted',
+      to_state: 'muted',
+      trigger_event: '点击静音',
+      features: ['F_CREATE'],
+    });
+    upsertFlow(dir, {
+      id: 'FL_MUTE_2',
+      scene: '静音切换',
+      from_state: 'muted',
+      to_state: 'unmuted',
+      trigger_event: '取消静音',
+      features: ['F_CREATE'],
+    });
+
+    st = computeStatus(dir, { includeGit: false });
+    assert.deepEqual(st.flow_warnings, []);
+  });
+
+  it('exports clean subtree .spec-pack.json and forks with prefix remapping & conflict protection', async () => {
+    const srcDir = makeTempDir('spec-src-');
+    initDatabase(srcDir);
+    setCharter(srcDir, {
+      goal: '源项目总纲',
+      form: 'web',
+      non_goals: ['不做客户端'],
+    });
+    upsertModule(srcDir, { id: 'CORE', title: '底层存储' });
+    upsertModule(srcDir, {
+      id: 'AUTH',
+      kind: 'screen',
+      title: '登录认证页',
+      responsibility: '邮箱验证码登录与会话管理',
+      layout: '居中卡片表单',
+      prototype: '.spec/prototypes/login.html',
+    });
+
+    upsertFeature(srcDir, {
+      id: 'C1',
+      parent_id: 'CORE',
+      title: '数据库连接池',
+      verify_cmd: 'node -e "process.exit(0)"',
+    });
+    upsertFeature(srcDir, {
+      id: 'A1',
+      parent_id: 'AUTH',
+      title: '发送验证码',
+      deps: ['C1'], // External dependency outside AUTH subtree!
+      verify_cmd: 'node -e "process.exit(0)"',
+    });
+    upsertFeature(srcDir, {
+      id: 'A2',
+      parent_id: 'AUTH',
+      title: '验证码校验登录',
+      deps: ['A1'], // Internal dependency within AUTH subtree!
+      verify_cmd: 'node -e "process.exit(0)"',
+    });
+
+    upsertFlow(srcDir, {
+      id: 'FL_AUTH',
+      scene: '登录闭环',
+      from_state: 'logged_out',
+      to_state: 'authenticated',
+      trigger_event: '验证码通过',
+      features: ['A1', 'A2', 'C1'],
+      is_terminal: true,
+    });
+    addQuestion(srcDir, {
+      id: 'Q_AUTH',
+      ask: '验证码有效期？(A) 5分钟 (B) 10分钟',
+      blocks: ['AUTH', 'A1'],
+    });
+    resolveQuestion(srcDir, 'Q_AUTH', 'A 5分钟');
+    verifyFeatures(srcDir);
+
+    const packPath = path.join(srcDir, 'auth.spec-pack.json');
+    const exp = exportSpecPack(srcDir, { moduleIds: ['AUTH'], outPath: packPath });
+    assert.equal(fs.existsSync(packPath), true);
+    assert.equal(exp.pack.scope, 'subtree');
+    assert.equal(exp.pack.charter, null);
+    assert.deepEqual(
+      exp.pack.modules.map((m) => m.id),
+      ['AUTH']
+    );
+    assert.deepEqual(
+      exp.pack.features.map((f) => f.id),
+      ['A1', 'A2']
+    );
+    // External dep C1 stripped cleanly, internal dep A1 preserved
+    assert.deepEqual(exp.pack.features.find((f) => f.id === 'A1').deps, []);
+    assert.deepEqual(exp.pack.features.find((f) => f.id === 'A2').deps, ['A1']);
+    assert.equal(exp.dropped_external_deps.length, 1);
+    // Flow features filtered to AUTH features only, and zero verification/files leaked
+    assert.deepEqual(exp.pack.flows[0].features, ['A1', 'A2']);
+    assert.equal('verifications' in exp.pack, false);
+    assert.equal('files' in exp.pack.features[0], false);
+    assert.equal(exp.pack.questions[0].prior_answer, 'A 5分钟');
+
+    // Target Project 1: Already has `AUTH` -> importing without prefix fails atomically with conflict message!
+    const dstDir = makeTempDir('spec-dst-');
+    initDatabase(dstDir);
+    upsertModule(dstDir, { id: 'AUTH', title: '已有同名模块' });
+
+    assert.throws(
+      () => importSpecPack(dstDir, packPath),
+      /导入冲突.*--prefix/
+    );
+
+    // Importing WITH `--prefix IAM` succeeds and reopens question template for re-decision!
+    const imp = importSpecPack(dstDir, packPath, { prefix: 'IAM' });
+    assert.equal(imp.imported, true);
+    assert.deepEqual(imp.imported_modules, ['IAM_AUTH']);
+    assert.deepEqual(imp.imported_features, ['IAM_A1', 'IAM_A2']);
+
+    const dstSt = computeStatus(dstDir, { includeGit: false });
+    assert.deepEqual(dstSt.features.find((f) => f.id === 'IAM_A2').deps, ['IAM_A1']);
+    assert.equal(dstSt.open_questions.length, 1);
+    assert.equal(dstSt.open_questions[0].id, 'IAM_Q_AUTH');
+    assert.equal(dstSt.can_code, false);
+
+    // Target Project 2: CLI `spec fork` into brand-new directory with `--keep-answers`
+    const forkDir = path.join(makeTempDir('spec-fork-parent-'), 'new-project');
+    const forkCode = await runCli([
+      'fork',
+      packPath,
+      '--dir',
+      forkDir,
+      '--keep-answers',
+      '--json',
+    ]);
+    assert.equal(forkCode, 0);
+    const forkSt = computeStatus(forkDir, { includeGit: false });
+    assert.equal(forkSt.open_questions.length, 0);
+    assert.equal(forkSt.can_code, true);
+
+    // Module removal safety: cannot remove AUTH in srcDir without --force, succeeds with --force
+    assert.throws(() => removeModule(srcDir, 'AUTH'), /无法删除模块 AUTH/);
+    const rmRes = removeModule(srcDir, 'AUTH', { force: true });
+    assert.deepEqual(rmRes.removed_features, ['A1', 'A2']);
+  });
+
+  it('hydrates v4 snapshot when state.db is missing, preserves legacy DBs read-only, and serves /api/prototype securely', async () => {
+    // Part A: Snapshot v4 hydration
+    const snapDir = makeTempDir('spec-snap-');
+    initDatabase(snapDir);
+    setCharter(snapDir, {
+      goal: '快照恢复验证',
+      form: 'cli',
+      non_goals: ['不做GUI'],
+    });
+    upsertModule(snapDir, {
+      id: 'S_PROTO',
+      kind: 'screen',
+      title: '原型页',
+      layout: '单栏居中',
+      prototype: '.spec/prototypes/demo.html',
+    });
+    upsertFeature(snapDir, {
+      id: 'F_SNAP',
+      parent_id: 'S_PROTO',
+      title: '快照功能',
+      verify_cmd: 'node -e "process.exit(0)"',
+    });
+    writeDiskFile(snapDir, '.spec/prototypes/demo.html', '<main>Hello Prototype</main>');
+
+    // Delete state.db* to simulate fresh `git clone`
+    for (const f of fs.readdirSync(path.join(snapDir, '.spec'))) {
+      if (f.startsWith('state.db')) {
+        fs.rmSync(path.join(snapDir, '.spec', f), { force: true });
+      }
+    }
+    assert.equal(fs.existsSync(path.join(snapDir, '.spec', 'state.db')), false);
+
+    // Read-only computeStatus works from snapshot.json WITHOUT recreating state.db on disk!
+    const roSt = computeStatus(snapDir, { includeGit: false });
+    assert.equal(roSt.charter.goal, '快照恢复验证');
+    assert.equal(roSt.features[0].id, 'F_SNAP');
+    assert.equal(fs.existsSync(path.join(snapDir, '.spec', 'state.db')), false);
+
+    // Part B: Legacy DB read-only non-mutation + write migration + HTTP /api/prototype security
+    const legacyDir = makeTempDir('spec-legacy-');
+    fs.mkdirSync(path.join(legacyDir, '.spec'), { recursive: true });
+    const legacyDbPath = path.join(legacyDir, '.spec', 'state.db');
+    const legacyDb = new DatabaseSync(legacyDbPath);
     legacyDb.exec(`
-      CREATE TABLE reqs (id TEXT PRIMARY KEY, title TEXT NOT NULL, rule TEXT NOT NULL DEFAULT '', files_json TEXT NOT NULL DEFAULT '[]', test_cmd TEXT NOT NULL DEFAULT '', req_hash TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL) STRICT;
+      CREATE TABLE reqs (id TEXT PRIMARY KEY, title TEXT NOT NULL, module TEXT NOT NULL DEFAULT 'render', step TEXT NOT NULL DEFAULT '1.渲染', tier TEXT NOT NULL DEFAULT 'mvp', rule TEXT NOT NULL DEFAULT '', files_json TEXT NOT NULL DEFAULT '[]', test_cmd TEXT NOT NULL DEFAULT '', req_hash TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL) STRICT;
       CREATE TABLE req_deps (req_id TEXT NOT NULL, dep_id TEXT NOT NULL, PRIMARY KEY (req_id, dep_id)) STRICT;
       CREATE TABLE questions (id TEXT PRIMARY KEY, ask TEXT NOT NULL, blocks_json TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'open', answer TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, resolved_at TEXT) STRICT;
       CREATE TABLE verifications (req_id TEXT PRIMARY KEY, req_hash TEXT NOT NULL, file_hashes_json TEXT NOT NULL DEFAULT '{}', command TEXT NOT NULL, exit_code INTEGER NOT NULL, passed INTEGER NOT NULL, output_excerpt TEXT NOT NULL DEFAULT '', verified_at TEXT NOT NULL) STRICT;
     `);
     legacyDb
-      .prepare('INSERT INTO reqs VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run('R1', '旧需求', '规则', '["src/render/canvas.ts"]', 'echo ok', 'h1', '2026-01-01', '2026-01-01');
+      .prepare('INSERT INTO reqs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(
+        'R1',
+        '旧版渲染需求',
+        'render',
+        '1.渲染',
+        'mvp',
+        '规则描述',
+        '["src/render/canvas.ts"]',
+        'echo ok',
+        'legacy_hash_1',
+        '2026-01-01T00:00:00Z',
+        '2026-01-01T00:00:00Z'
+      );
     legacyDb
       .prepare('INSERT INTO verifications VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run('R1', 'h1', '{}', 'echo ok', 0, 1, '\u001b[32m✓ passed\u001b[39m', '2026-01-01');
+      .run(
+        'R1',
+        'legacy_hash_1',
+        '{}',
+        'echo ok',
+        0,
+        1,
+        '\u001b[32m✓ passed\u001b[39m',
+        '2026-01-01T00:00:00Z'
+      );
     legacyDb.close();
 
-    initDatabase(dir);
-    const srv = await startUiServer(dir, 0);
+    // Read-only status on legacy DB must NOT drop `reqs` table!
+    const legRo = computeStatus(legacyDir, { includeGit: false });
+    assert.equal(legRo.is_legacy, true);
+    assert.equal(legRo.modules[0].id, 'render');
+    assert.equal(legRo.features[0].id, 'R1');
+    assert.equal(legRo.features[0].state, 'green');
+    assert.equal(legRo.features[0].last_verify.output_excerpt, '✓ passed');
+
+    const checkLegacyUntouched = new DatabaseSync(legacyDbPath, { readOnly: true });
+    assert.equal(hasTable(checkLegacyUntouched, 'reqs'), true);
+    assert.equal(hasTable(checkLegacyUntouched, 'features'), false);
+    checkLegacyUntouched.close();
+
+    // Explicit initDatabase migrates legacy DB cleanly to v1.0 while keeping R1 green!
+    initDatabase(legacyDir);
+    const legUpgraded = computeStatus(legacyDir, { includeGit: false });
+    assert.equal(legUpgraded.is_legacy, false);
+    assert.equal(legUpgraded.features[0].state, 'green');
+    const dbDump = inspectDatabaseTables(legacyDir);
+    assert.deepEqual(
+      dbDump.tables.map((t) => t.name),
+      ['charter', 'modules', 'features', 'feature_deps', 'flows', 'questions', 'verifications']
+    );
+
+    // Part C: UI Server + /api/prototype + classic IIFE bundle verification
+    const srv = await startUiServer(snapDir, 0);
     try {
       const stateRes = await fetch(`http://127.0.0.1:${srv.port}/api/state`);
       assert.equal(stateRes.status, 200);
-      const st = await stateRes.json();
-      assert.equal(st.reqs[0].module, 'render');
-      assert.equal(st.reqs[0].tier, 'mvp');
-      assert.equal(st.reqs[0].last_verify.output_excerpt, '✓ passed');
+      const stJson = await stateRes.json();
+      assert.equal(stJson.modules[0].id, 'S_PROTO');
+      assert.equal(stJson.modules[0].prototype_exists, true);
 
-      const dbRes = await fetch(`http://127.0.0.1:${srv.port}/api/db`);
-      assert.equal(dbRes.status, 200);
+      // Valid prototype JSON + raw HTML fetch
+      const protoJsonRes = await fetch(
+        `http://127.0.0.1:${srv.port}/api/prototype?path=.spec/prototypes/demo.html`
+      );
+      assert.equal(protoJsonRes.status, 200);
+      const protoJson = await protoJsonRes.json();
+      assert.equal(protoJson.exists, true);
+      assert.match(protoJson.content, /Hello Prototype/);
+
+      const protoRawRes = await fetch(
+        `http://127.0.0.1:${srv.port}/api/prototype?path=demo.html&raw=1`
+      );
+      assert.equal(protoRawRes.status, 200);
+      assert.match(protoRawRes.headers.get('content-security-policy') || '', /sandbox/);
+      assert.match(await protoRawRes.text(), /Hello Prototype/);
+
+      // Path traversal & .spec/state.db access MUST be blocked with 403!
+      const travRes = await fetch(
+        `http://127.0.0.1:${srv.port}/api/prototype?path=../../package.json`
+      );
+      assert.equal(travRes.status, 403);
+
+      const dbLeakRes = await fetch(
+        `http://127.0.0.1:${srv.port}/api/prototype?path=.spec/snapshot.json`
+      );
+      assert.equal(dbLeakRes.status, 403);
+
+      // Classic IIFE index.html check (no type="module", no crossorigin)
       const htmlRes = await fetch(`http://127.0.0.1:${srv.port}/`);
       assert.equal(htmlRes.status, 200);
+      const htmlText = await htmlRes.text();
+      assert.equal(htmlText.includes('type="module"'), false);
+      assert.equal(htmlText.includes('crossorigin'), false);
+      assert.equal(htmlText.includes('/assets/app.js'), true);
     } finally {
       await srv.close();
+    }
+  });
+
+  it('handles failed deduplicated verify commands, upstream stale propagation, and full CLI subcommands', async () => {
+    const dir = makeTempDir('spec-cli-e2e-');
+    assert.equal(await runCli(['init', '--dir', dir, '--no-git', '--json']), 0);
+    assert.equal(
+      await runCli([
+        'charter',
+        'set',
+        '--dir',
+        dir,
+        '--goal',
+        'CLI 全链路自检',
+        '--form',
+        'cli',
+        '--note',
+        '纯终端零依赖',
+        '--non-goals',
+        '不做Web后台;不做云存储',
+        '--json',
+      ]),
+      0
+    );
+    assert.equal(
+      await runCli([
+        'mod',
+        'set',
+        'M_CORE',
+        '--dir',
+        dir,
+        '--title',
+        '核心解析器',
+        '--resp',
+        '参数与规则解析',
+        '--json',
+      ]),
+      0
+    );
+
+    const failCounter = path.join(dir, 'fail-count.txt').replace(/\\/g, '/');
+    const failCmd = `node -e "const fs=require('fs'); const p='${failCounter}'; const n=fs.existsSync(p)?Number(fs.readFileSync(p,'utf8')):0; fs.writeFileSync(p,String(n+1)); process.exit(2);"`;
+
+    assert.equal(
+      await runCli([
+        'feat',
+        'set',
+        'F_BASE',
+        '--dir',
+        dir,
+        '--parent',
+        'M_CORE',
+        '--title',
+        '基础词法解析',
+        '--rule',
+        '-p 42370 等负数/短横线开头参数也能正常解析',
+        '--verify',
+        failCmd,
+        '--json',
+      ]),
+      0
+    );
+    assert.equal(
+      await runCli([
+        'feat',
+        'set',
+        'F_DOWN',
+        '--dir',
+        dir,
+        '--parent',
+        'M_CORE',
+        '--title',
+        '语法树组装',
+        '--deps',
+        'F_BASE',
+        '--verify',
+        failCmd,
+        '--json',
+      ]),
+      0
+    );
+
+    // Verify failing shared command runs ONCE and exits non-zero (1), marking both failed
+    const failExit = await runCli(['verify', '--dir', dir, '--json']);
+    assert.equal(failExit, 1);
+    assert.equal(fs.readFileSync(failCounter, 'utf8'), '1');
+
+    let st = computeStatus(dir, { includeGit: false });
+    assert.equal(st.features.find((f) => f.id === 'F_BASE').state, 'failed');
+    assert.equal(st.features.find((f) => f.id === 'F_DOWN').state, 'failed');
+    assert.equal(st.can_commit, false);
+
+    // Fix verify_cmd to pass -> both become green
+    upsertFeature(dir, { id: 'F_BASE', verify_cmd: 'node -e "process.exit(0)"' });
+    upsertFeature(dir, { id: 'F_DOWN', verify_cmd: 'node -e "process.exit(0)"' });
+    assert.equal(await runCli(['verify', '--dir', dir, '--json']), 0);
+    st = computeStatus(dir, { includeGit: false });
+    assert.equal(st.features.find((f) => f.id === 'F_BASE').state, 'green');
+    assert.equal(st.features.find((f) => f.id === 'F_DOWN').state, 'green');
+
+    // Mutating upstream F_BASE rule turns F_BASE `stale` AND propagates `stale` to downstream F_DOWN!
+    upsertFeature(dir, { id: 'F_BASE', rule: '更新后的规则说明' });
+    st = computeStatus(dir, { includeGit: false });
+    assert.equal(st.features.find((f) => f.id === 'F_BASE').state, 'stale');
+    assert.equal(st.features.find((f) => f.id === 'F_DOWN').state, 'stale');
+    assert.match(st.features.find((f) => f.id === 'F_DOWN').stale_reason, /F_BASE/);
+
+    // Deprecated `spec req` returns exit code 1 with migration hint
+    assert.equal(await runCli(['req', 'ls', '--dir', dir, '--json']), 1);
+  });
+
+  it('migrates legacy DB seamlessly during direct verifyFeatures, handles waiting->ready unlock, positional export, and global pack questions', async () => {
+    // 1. Direct verifyFeatures on an unmigrated legacy v0.x DB (without calling initDatabase first)
+    const legDir = makeTempDir('spec-direct-verify-leg-');
+    fs.mkdirSync(path.join(legDir, '.spec'), { recursive: true });
+    const ldb = new DatabaseSync(path.join(legDir, '.spec', 'state.db'));
+    ldb.exec(`
+      CREATE TABLE reqs (id TEXT PRIMARY KEY, title TEXT NOT NULL, module TEXT NOT NULL DEFAULT 'core', step TEXT NOT NULL DEFAULT '1', tier TEXT NOT NULL DEFAULT 'mvp', rule TEXT NOT NULL DEFAULT '', files_json TEXT NOT NULL DEFAULT '[]', test_cmd TEXT NOT NULL DEFAULT '', req_hash TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL) STRICT;
+      CREATE TABLE req_deps (req_id TEXT NOT NULL, dep_id TEXT NOT NULL, PRIMARY KEY (req_id, dep_id)) STRICT;
+      CREATE TABLE questions (id TEXT PRIMARY KEY, ask TEXT NOT NULL, blocks_json TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'open', answer TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, resolved_at TEXT) STRICT;
+      CREATE TABLE verifications (req_id TEXT PRIMARY KEY, req_hash TEXT NOT NULL, file_hashes_json TEXT NOT NULL DEFAULT '{}', command TEXT NOT NULL, exit_code INTEGER NOT NULL, passed INTEGER NOT NULL, output_excerpt TEXT NOT NULL DEFAULT '', verified_at TEXT NOT NULL) STRICT;
+    `);
+    ldb
+      .prepare('INSERT INTO reqs VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+      .run(
+        'R1',
+        '旧功能直接验证',
+        'core',
+        '1',
+        'mvp',
+        '规则',
+        '[]',
+        'node -e "process.exit(0)"',
+        'legacy_pre_v1_hash',
+        '2026-01-01T00:00:00Z',
+        '2026-01-01T00:00:00Z'
+      );
+    ldb.close();
+
+    const directV = verifyFeatures(legDir);
+    assert.equal(directV.all_passed, true);
+    assert.equal(directV.can_commit, true);
+    const directSt = computeStatus(legDir, { includeGit: false });
+    assert.equal(directSt.features[0].state, 'green');
+
+    // 2. Module -> Screen promotion on --layout/--prototype & explicit --kind module rejection
+    const dir = makeTempDir('spec-edge-');
+    await runCli(['init', '--dir', dir, '--json']);
+    upsertModule(dir, { id: 'S_PROMO', title: '初始未标screen' });
+    assert.equal(computeStatus(dir, { includeGit: false }).modules[0].kind, 'module');
+
+    const promoted = upsertModule(dir, {
+      id: 'S_PROMO',
+      layout: '左树右表',
+      prototype: 'promo.html',
+    });
+    assert.equal(promoted.kind, 'screen');
+    assert.equal(promoted.layout, '左树右表');
+    assert.equal(promoted.prototype, '.spec/prototypes/promo.html');
+
+    assert.throws(
+      () =>
+        upsertModule(dir, {
+          id: 'M_STRICT',
+          kind: 'module',
+          title: '纯后台',
+          layout: '非法分栏',
+        }),
+      /不支持 --layout 或 --prototype/
+    );
+
+    // 3. Upstream waiting -> single-target verify -> downstream unlocks to ready; manual git commit resilience
+    upsertModule(dir, { id: 'M_PAY', title: '支付模块' });
+    upsertFeature(dir, {
+      id: 'P1',
+      parent_id: 'M_PAY',
+      title: '支付下单',
+      verify_cmd: 'node -e "process.exit(0)"',
+    });
+    upsertFeature(dir, {
+      id: 'P2',
+      parent_id: 'M_PAY',
+      title: '支付回调',
+      deps: ['P1'],
+      verify_cmd: 'node -e "process.exit(0)"',
+    });
+    upsertFeature(dir, {
+      id: 'P3',
+      parent_id: 'S_PROMO',
+      title: '对账导出',
+      plan: 'later',
+    });
+
+    let st = computeStatus(dir, { includeGit: false });
+    assert.equal(st.features.find((f) => f.id === 'P1').state, 'ready');
+    assert.equal(st.features.find((f) => f.id === 'P2').state, 'waiting');
+    assert.deepEqual(st.features.find((f) => f.id === 'P2').waiting_on, ['P1']);
+
+    verifyFeatures(dir, { targetId: 'P1' });
+    st = computeStatus(dir, { includeGit: false });
+    assert.equal(st.features.find((f) => f.id === 'P1').state, 'green');
+    assert.equal(st.features.find((f) => f.id === 'P2').state, 'ready');
+
+    verifyFeatures(dir);
+    writeDiskFile(dir, 'src/pay.js', 'export const ok = 1;\n');
+    const w1 = commitWave(dir, { message: 'Wave 1 pay' });
+    assert.equal(w1.committed, true);
+
+    // Promote P3 later -> active, verify it, then make a manual non-spec git commit BEFORE spec commit
+    upsertFeature(dir, { id: 'P3', plan: 'active', verify_cmd: 'node -e "process.exit(0)"' });
+    verifyFeatures(dir, { targetId: 'P3' });
+    writeDiskFile(dir, 'README.md', '# manual doc commit\n');
+    spawnSync('git', ['add', 'README.md'], { cwd: dir });
+    spawnSync('git', ['commit', '-m', 'docs: manual commit without trailers'], { cwd: dir });
+
+    st = computeStatus(dir);
+    assert.equal(
+      st.features.find((f) => f.id === 'P3').in_current_wave,
+      true,
+      'Promoted feature P3 must remain in_current_wave despite manual git commit'
+    );
+
+    // 4. Positional `spec export M_PAY -o ...` exports ONLY M_PAY subtree (not full project!)
+    const payPackPath = path.join(dir, 'pay-only.spec-pack.json');
+    assert.equal(
+      await runCli(['export', 'M_PAY', '-o', payPackPath, '--dir', dir, '--json']),
+      0
+    );
+    const payPack = JSON.parse(fs.readFileSync(payPackPath, 'utf8'));
+    assert.equal(payPack.scope, 'subtree');
+    assert.deepEqual(
+      payPack.modules.map((m) => m.id),
+      ['M_PAY']
+    );
+
+    // 5. Importing a full pack with a global question (`blocks: []`) into a non-empty repo scopes blocks to imported modules!
+    addQuestion(dir, { id: 'Q_GLOBAL', ask: '全局日志级别？' }); // blocks: []
+    resolveQuestion(dir, 'Q_GLOBAL', 'info');
+    const fullPackPath = path.join(dir, 'full.spec-pack.json');
+    exportSpecPack(dir, { outPath: fullPackPath });
+
+    const hostRepo = makeTempDir('spec-host-nonempty-');
+    initDatabase(hostRepo);
+    upsertModule(hostRepo, { id: 'EXISTING_MOD', title: '既有业务模块' });
+    upsertFeature(hostRepo, {
+      id: 'E1',
+      parent_id: 'EXISTING_MOD',
+      title: '既有功能',
+      verify_cmd: 'node -e "process.exit(0)"',
+    });
+
+    importSpecPack(hostRepo, fullPackPath, { prefix: 'FORK' });
+    const hostSt = computeStatus(hostRepo, { includeGit: false });
+    // Existing feature E1 stays `ready` (not hijacked into `question` state by FORK_Q_GLOBAL!)
+    assert.equal(hostSt.features.find((f) => f.id === 'E1').state, 'ready');
+    assert.deepEqual(hostSt.open_questions[0].blocks, ['FORK_M_PAY', 'FORK_S_PROMO']);
+  });
+
+  it('inlines safe multi-file prototype assets (.css/.js/.svg), allows .css in spec-gate, and blocks directory junction escapes', () => {
+    const dir = makeTempDir('spec-multifile-proto-');
+    initDatabase(dir);
+    upsertModule(dir, {
+      id: 'S_MULTI',
+      kind: 'screen',
+      title: '多文件原型页',
+      prototype: 'multi.html',
+    });
+    upsertModule(dir, {
+      id: 'S_SVG',
+      kind: 'screen',
+      title: 'SVG 线框页',
+      prototype: 'wire.svg',
+    });
+
+    // spec-gate allows writing .spec/prototypes/theme.css even while can_code = false!
+    const cssGate = invokeSpecGate('pre-tool', {
+      workspacePaths: [dir],
+      toolCall: { args: { Path: path.join(dir, '.spec', 'prototypes', 'theme.css') } },
+    });
+    assert.equal(cssGate.decision, 'allow');
+
+    writeDiskFile(dir, '.spec/prototypes/theme.css', 'body { background: rgb(240, 249, 255); }');
+    writeDiskFile(dir, '.spec/prototypes/app.js', 'window.__PROTO_READY = 42;');
+    writeDiskFile(
+      dir,
+      '.spec/prototypes/badge.svg',
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>'
+    );
+    writeDiskFile(
+      dir,
+      '.spec/prototypes/multi.html',
+      '<!doctype html><html><head><link rel="stylesheet" href="./theme.css"></head><body><img src="./badge.svg"><script src="./app.js"></script></body></html>'
+    );
+    writeDiskFile(
+      dir,
+      '.spec/prototypes/wire.svg',
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><rect width="100" height="50"/></svg>'
+    );
+
+    const payload = readPrototypePayload(dir, '.spec/prototypes/multi.html');
+    assert.equal(payload.exists, true);
+    // Raw content stays untouched for source inspection
+    assert.match(payload.content, /<link rel="stylesheet" href="\.\/theme\.css">/);
+    // Rendered content inlines local CSS, JS, and SVG data URI for sandboxed srcDoc!
+    assert.match(payload.rendered_content, /rgb\(240, 249, 255\)/);
+    assert.match(payload.rendered_content, /window\.__PROTO_READY = 42/);
+    assert.match(payload.rendered_content, /data:image\/svg\+xml;base64,/);
+
+    const svgPayload = readPrototypePayload(dir, '.spec/prototypes/wire.svg');
+    assert.match(svgPayload.rendered_content, /<!doctype html>.*<svg/s);
+
+    // Block directory symlink/junction inside .spec/prototypes/ pointing outside!
+    const outsideDir = makeTempDir('spec-outside-secret-');
+    writeDiskFile(outsideDir, 'secret.html', '<h1>SECRET</h1>');
+    const junctionPath = path.join(dir, '.spec', 'prototypes', 'escape_dir');
+    fs.symlinkSync(
+      outsideDir,
+      junctionPath,
+      process.platform === 'win32' ? 'junction' : 'dir'
+    );
+    assert.throws(
+      () => readPrototypePayload(dir, '.spec/prototypes/escape_dir/secret.html'),
+      /安全拦截/
+    );
+    const gateEscape = invokeSpecGate('pre-tool', {
+      workspacePaths: [dir],
+      toolCall: { args: { Path: path.join(junctionPath, 'pwn.html') } },
+    });
+    assert.equal(gateEscape.decision, 'deny');
+
+    // Windows case-insensitive path deduplication
+    if (process.platform === 'win32') {
+      const deduped = dedupeRepoPaths(['w:/project/routehelm', 'W:\\project\\routehelm']);
+      assert.equal(deduped.length, 1);
     }
   });
 });

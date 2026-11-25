@@ -246,6 +246,18 @@ html, body, #root {
   gap: 12px;
 }
 
+@media (max-width: 860px) {
+  .drawer-pane {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(384px, 92vw);
+    z-index: 30;
+    box-shadow: var(--shadow-md);
+  }
+}
+
 .drawer-reopen-btn {
   position: absolute;
   top: 12px;

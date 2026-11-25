@@ -3,6 +3,7 @@ import { FolderGit2, Moon, PanelRightOpen, Sun, Workflow } from 'lucide-react';
 import type { ProjectState, StateApiEnvelope } from './types';
 import { VIEW_REGISTRY } from './viewRegistry';
 import { DetailDrawer } from './components/DetailDrawer';
+import { sidecarFetch } from './utils';
 
 function detectHostTheme(): 'light' | 'dark' | null {
   try {
@@ -37,13 +38,15 @@ export function App() {
   const [project, setProject] = useState<ProjectState | null>(null);
   const [isEmptyWorkspace, setIsEmptyWorkspace] = useState<boolean>(false);
   const [availableRepos, setAvailableRepos] = useState<string[]>([]);
+  const [hostWorkspaceUri, setHostWorkspaceUri] = useState<string>('');
   const [selectedRepo, setSelectedRepo] = useState<string>(() => {
     const p = new URLSearchParams(window.location.search);
     return p.get('repo') || '';
   });
 
-  const [activeViewId, setActiveViewId] = useState<string>('kanban');
-  const [selectedReqId, setSelectedReqId] = useState<string | null>(null);
+  const [activeViewId, setActiveViewId] = useState<string>('blueprint');
+  const [selectedFeatureId, setSelectedFeatureId] = useState<string | null>(null);
+  const [focusedScreenId, setFocusedScreenId] = useState<string | null>(null);
   const [drawerCollapsed, setDrawerCollapsed] = useState<boolean>(false);
   const [waveFilter, setWaveFilter] = useState<string>('all');
   const [liveConnected, setLiveConnected] = useState<boolean>(true);
@@ -60,7 +63,6 @@ export function App() {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
 
-  // Sync automatically when Antigravity updates :root CSS variables on theme switch
   useEffect(() => {
     const sync = () => {
       const detected = detectHostTheme();
@@ -73,8 +75,15 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (!window.sidecar?.onWorkspaceChange) return;
+    return window.sidecar.onWorkspaceChange((uris) => {
+      setHostWorkspaceUri(Array.isArray(uris) && uris.length > 0 ? uris[0] : '');
+    });
+  }, []);
+
+  useEffect(() => {
     etagRef.current = '';
-  }, [selectedRepo]);
+  }, [selectedRepo, hostWorkspaceUri]);
 
   useEffect(() => {
     let cancelled = false;
@@ -88,10 +97,10 @@ export function App() {
           '';
         if (convId) params.set('conversationId', convId);
         if (selectedRepo) params.set('repo', selectedRepo);
+        if (hostWorkspaceUri) params.set('workspace', hostWorkspaceUri);
         if (!forceFull && etagRef.current) params.set('etag', etagRef.current);
 
-        const f = window.sidecar?.fetch ? window.sidecar.fetch.bind(window.sidecar) : fetch;
-        const res = await f(`/api/state?${params.toString()}`, { method: 'GET' });
+        const res = await sidecarFetch(`/api/state?${params.toString()}`, { method: 'GET' });
         if (!res.ok || cancelled) return;
 
         const data: StateApiEnvelope = await res.json();
@@ -115,7 +124,8 @@ export function App() {
           setIsEmptyWorkspace(false);
           setProject((prev) => {
             if (prev && prev.repo_root !== data.repo_root) {
-              setSelectedReqId(null);
+              setSelectedFeatureId(null);
+              setFocusedScreenId(null);
               setWaveFilter('all');
             }
             return data as ProjectState;
@@ -129,7 +139,6 @@ export function App() {
     pollState(true);
     const timer = window.setInterval(() => pollState(false), 1200);
 
-    // Optional instant SSE wakeup when running in standalone `spec ui` browser mode
     let es: EventSource | null = null;
     if (!window.sidecar && typeof EventSource !== 'undefined') {
       try {
@@ -145,31 +154,37 @@ export function App() {
       window.clearInterval(timer);
       es?.close();
     };
-  }, [selectedRepo]);
+  }, [selectedRepo, hostWorkspaceUri]);
 
-  const handleSelectReq = (id: string | null) => {
-    setSelectedReqId(id);
+  const handleSelectFeature = (id: string | null) => {
+    setSelectedFeatureId(id);
     if (id !== null) {
       setDrawerCollapsed(false);
     }
   };
 
-  const visibleReqs = useMemo(() => {
+  const handleJumpToScreen = (screenId: string) => {
+    setFocusedScreenId(screenId);
+    setActiveViewId('screens_flows');
+  };
+
+  const visibleFeatures = useMemo(() => {
     if (!project) return [];
+    const list = Array.isArray(project.features) ? project.features : [];
     if (waveFilter === 'current') {
-      return project.reqs.filter((r) => Boolean(r.in_current_wave));
+      return list.filter((f) => Boolean(f.in_current_wave));
     }
     if (waveFilter.startsWith('commit:')) {
       const idx = Number(waveFilter.slice('commit:'.length));
-      return project.reqs.filter((r) => r.added_commit_index === idx);
+      return list.filter((f) => f.added_commit_index === idx);
     }
-    return project.reqs;
+    return list;
   }, [project, waveFilter]);
 
-  const selectedReq = useMemo(() => {
-    if (!project || !selectedReqId) return null;
-    return project.reqs.find((r) => r.id === selectedReqId) || null;
-  }, [project, selectedReqId]);
+  const selectedFeature = useMemo(() => {
+    if (!project || !selectedFeatureId) return null;
+    return project.features.find((f) => f.id === selectedFeatureId) || null;
+  }, [project, selectedFeatureId]);
 
   const activeView = VIEW_REGISTRY.find((v) => v.id === activeViewId) || VIEW_REGISTRY[0];
   const ActiveViewComponent = activeView.component;
@@ -192,10 +207,10 @@ export function App() {
           }}
         >
           <Workflow size={30} color="var(--accent)" />
-          <div style={{ fontWeight: 700, fontSize: 15 }}>当前会话尚未创建 Spec 需求图谱</div>
+          <div style={{ fontWeight: 700, fontSize: 15 }}>当前会话尚未创建 Spec 1.0 产品图谱</div>
           <div style={{ fontSize: 12.5, color: 'var(--c-muted)', lineHeight: 1.65 }}>
-            在左侧对话中输入 <code className="mono">/spec &lt;你的需求或改动想法&gt;</code>，Agent
-            会自动初始化状态库、拆解候选需求并实时点亮右侧六视图工作台。
+            在左侧对话中输入 <code className="mono">/spec &lt;你的产品想法或改动&gt;</code>，Agent
+            会自动初始化状态库、锁定产品总纲与两层功能模块树，并实时点亮右侧三视图工作台。
           </div>
           {availableRepos.length > 0 && (
             <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -229,14 +244,26 @@ export function App() {
   if (!project) {
     return (
       <div style={{ padding: 48, textAlign: 'center', color: 'var(--c-muted)' }}>
-        正在连接本地 Spec 状态引擎...
+        正在连接本地 Spec 1.0 状态引擎...
       </div>
     );
   }
 
   const s = project.summary;
-  const showDrawer = Boolean(selectedReq && !drawerCollapsed);
-  const repoOptions = Array.from(new Set([project.repo_root, ...availableRepos]));
+  const showDrawer = Boolean(selectedFeature && !drawerCollapsed);
+  const repoOptions = (() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const r of [project.repo_root, ...availableRepos]) {
+      if (!r) continue;
+      const k = r.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push(r);
+      }
+    }
+    return out;
+  })();
 
   return (
     <div className="app-shell">
@@ -248,7 +275,7 @@ export function App() {
             title={liveConnected ? '实时同步中' : '连接已断开'}
           />
           <span style={{ fontWeight: 800, fontSize: 14.5, letterSpacing: '-0.01em' }}>
-            Spec 工作台
+            Spec 1.0 工作台
           </span>
 
           {repoOptions.length > 1 ? (
@@ -288,23 +315,35 @@ export function App() {
         </div>
 
         <div className="stat-chips">
-          <span className="stat-chip">有效 {s.active_total}</span>
-          <span className="stat-chip" style={{ color: 'var(--c-green)' }}>✅ 已落地 {s.green}</span>
+          <span className="stat-chip">本波必做 {s.active_total}</span>
+          <span className="stat-chip" style={{ color: 'var(--c-green)' }}>
+            ✅ 已落地 {s.green}
+          </span>
           {s.question > 0 && (
-            <span className="stat-chip" style={{ color: 'var(--c-amber)' }}>🟡 待拍板 {s.question}</span>
+            <span className="stat-chip" style={{ color: 'var(--c-amber)' }}>
+              🟡 待拍板 {s.question}
+            </span>
           )}
           {s.waiting > 0 && <span className="stat-chip">🔒 等前置 {s.waiting}</span>}
           {s.ready > 0 && (
-            <span className="stat-chip" style={{ color: 'var(--c-indigo)' }}>🎯 就绪 {s.ready}</span>
-          )}
-          {s.building > 0 && (
-            <span className="stat-chip" style={{ color: 'var(--c-sky)' }}>⚡ 建造中 {s.building}</span>
+            <span className="stat-chip" style={{ color: 'var(--c-indigo)' }}>
+              🎯 就绪 {s.ready}
+            </span>
           )}
           {s.stale > 0 && (
-            <span className="stat-chip" style={{ color: 'var(--c-orange)' }}>🟠 需重验 {s.stale}</span>
+            <span className="stat-chip" style={{ color: 'var(--c-orange)' }}>
+              🟠 需重验 {s.stale}
+            </span>
           )}
           {s.failed > 0 && (
-            <span className="stat-chip" style={{ color: 'var(--c-red)' }}>🔴 失败 {s.failed}</span>
+            <span className="stat-chip" style={{ color: 'var(--c-red)' }}>
+              🔴 失败 {s.failed}
+            </span>
+          )}
+          {s.later > 0 && (
+            <span className="stat-chip" style={{ color: 'var(--c-sky)' }}>
+              ⏳ 后续 {s.later}
+            </span>
           )}
 
           {project.git?.enabled && (
@@ -312,7 +351,7 @@ export function App() {
               <select
                 value={waveFilter}
                 onChange={(e) => setWaveFilter(e.target.value)}
-                title="按本次对话或某次 Git 提交存档查看节点是什么时候加入的"
+                title="按本次未归档波次或历史 Git 存档筛选功能节点"
                 style={{
                   borderRadius: 999,
                   border: `1px solid ${waveFilter !== 'all' ? 'var(--accent)' : 'var(--border)'}`,
@@ -325,25 +364,25 @@ export function App() {
                   maxWidth: 230,
                 }}
               >
-                <option value="all">🌐 全部波次 ({project.reqs.length})</option>
+                <option value="all">🌐 全部波次 ({project.features.length})</option>
                 <option value="current">
-                  🆕 本次对话未存档 ({project.git.uncommitted_req_ids.length})
+                  🆕 本波未存档 ({project.git.uncommitted_feature_ids.length})
                 </option>
                 {project.git.commits.map((c) => {
                   const shortTitle =
                     c.subject.length > 14 ? `${c.subject.slice(0, 14)}…` : c.subject;
                   return (
                     <option key={c.short_sha} value={`commit:${c.index}`}>
-                      #{c.index} 存档 (+{c.added_req_ids.length} 项) · {shortTitle}
+                      #{c.index} 存档 (+{c.added_feature_ids.length} 项) · {shortTitle}
                     </option>
                   );
                 })}
               </select>
 
               <button
-                className={`btn-ghost ${activeView.id === 'decisions' ? 'active' : ''}`}
-                onClick={() => setActiveViewId('decisions')}
-                title="点击查看每次 Git 波次存档与对应拍板决策的绑定关系"
+                className={`btn-ghost ${activeView.id === 'kanban_ledger' ? 'active' : ''}`}
+                onClick={() => setActiveViewId('kanban_ledger')}
+                title="点击查看推进看板与 Git 波次存档决策账本"
               >
                 📦 Git 存档 {project.git.total_commits} 次
                 {project.git.dirty_count > 0 && (
@@ -365,22 +404,18 @@ export function App() {
         </div>
       </header>
 
-      {/* View Switcher Bar */}
+      {/* View Switcher Bar (3 Core Views) */}
       <nav className="subbar">
         <div className="view-tabs">
-          {VIEW_REGISTRY.map((v) => {
-            const Icon = v.icon;
-            return (
-              <button
-                key={v.id}
-                onClick={() => setActiveViewId(v.id)}
-                className={`view-tab ${activeView.id === v.id ? 'active' : ''}`}
-              >
-                <Icon size={14} />
-                {v.label}
-              </button>
-            );
-          })}
+          {VIEW_REGISTRY.map((v) => (
+            <button
+              key={v.id}
+              onClick={() => setActiveViewId(v.id)}
+              className={`view-tab ${activeView.id === v.id ? 'active' : ''}`}
+            >
+              {v.label}
+            </button>
+          ))}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           {waveFilter !== 'all' && (
@@ -389,7 +424,7 @@ export function App() {
               style={{ padding: '2px 9px', fontSize: 11.5 }}
               onClick={() => setWaveFilter('all')}
             >
-              正在筛选波次（{visibleReqs.length}/{project.reqs.length} 项）· ✕ 显示全部
+              正在筛选波次（{visibleFeatures.length}/{project.features.length} 项）· ✕ 显示全部
             </button>
           )}
           <span style={{ fontSize: 12, color: 'var(--c-muted)' }}>{activeView.subtitle}</span>
@@ -400,7 +435,7 @@ export function App() {
       {project.open_questions.length > 0 && (
         <div className="q-alert">
           <div style={{ fontWeight: 700 }}>
-            ⏳ 存在 {project.open_questions.length} 个未决问题（编码已暂停，请在左侧对话点选拍板）：
+            ⏳ 存在 {project.open_questions.length} 个未决问题（业务源码写入已暂停，请在左侧对话点选拍板）：
           </div>
           {project.open_questions.map((q) => (
             <div key={q.id}>
@@ -415,28 +450,32 @@ export function App() {
         <main className="canvas-pane">
           <ActiveViewComponent
             project={project}
-            visibleReqs={visibleReqs}
-            selectedReqId={selectedReqId}
-            onSelectReq={handleSelectReq}
+            visibleFeatures={visibleFeatures}
+            selectedFeatureId={selectedFeatureId}
+            onSelectFeature={handleSelectFeature}
+            focusedScreenId={focusedScreenId}
+            onJumpToScreen={handleJumpToScreen}
+            onJumpToBlueprint={() => setActiveViewId('blueprint')}
           />
         </main>
 
-        {selectedReq && drawerCollapsed && (
+        {selectedFeature && drawerCollapsed && (
           <button
             className="btn-ghost drawer-reopen-btn"
             onClick={() => setDrawerCollapsed(false)}
-            title="展开右侧需求详情栏"
+            title="展开右侧功能详情栏"
           >
             <PanelRightOpen size={14} />
-            展开 {selectedReq.id} 详情
+            展开 {selectedFeature.id} 详情
           </button>
         )}
 
-        {showDrawer && selectedReq && (
+        {showDrawer && selectedFeature && (
           <DetailDrawer
             project={project}
-            req={selectedReq}
-            onSelectReq={handleSelectReq}
+            feature={selectedFeature}
+            onSelectFeature={handleSelectFeature}
+            onJumpToScreen={handleJumpToScreen}
             onCollapse={() => setDrawerCollapsed(true)}
           />
         )}

@@ -1,15 +1,51 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { SPEC_DIR, LEGACY_SPEC_DIR, DB_FILENAME, SNAPSHOT_FILENAME } from './db.mjs';
 
 const REGISTRY_PATH = path.join(os.homedir(), '.gemini', 'spec-registry.json');
 const MAX_RECENT = 25;
 
+export function normalizeFsPath(rawPath = '') {
+  const s = String(rawPath || '').trim();
+  if (!s) return '';
+  try {
+    if (s.startsWith('file://')) {
+      return path.resolve(fileURLToPath(s));
+    }
+    return path.resolve(s);
+  } catch {
+    return '';
+  }
+}
+
+export function repoPathKey(rawPath = '') {
+  const clean = normalizeFsPath(rawPath);
+  if (!clean) return '';
+  return process.platform === 'win32' ? clean.toLowerCase() : clean;
+}
+
+export function dedupeRepoPaths(paths = []) {
+  const out = [];
+  const seen = new Set();
+  for (const p of paths) {
+    const clean = normalizeFsPath(p);
+    if (!clean) continue;
+    const key = repoPathKey(clean);
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
 export function hasSpecProject(dirPath) {
   if (!dirPath) return false;
   try {
-    const clean = path.resolve(dirPath);
+    const clean = normalizeFsPath(dirPath);
+    if (!clean) return false;
     return (
       fs.existsSync(path.join(clean, SPEC_DIR, DB_FILENAME)) ||
       fs.existsSync(path.join(clean, SPEC_DIR, SNAPSHOT_FILENAME)) ||
@@ -60,9 +96,10 @@ function writeRegistry(data) {
 
 export function recordActiveRepo(repoRoot, { conversationId = '', workspacePaths = [] } = {}) {
   if (!repoRoot) return;
-  const resolved = path.resolve(repoRoot);
-  if (isEphemeralTempPath(resolved) || !hasSpecProject(resolved)) return;
+  const resolved = normalizeFsPath(repoRoot);
+  if (!resolved || isEphemeralTempPath(resolved) || !hasSpecProject(resolved)) return;
 
+  const resolvedKey = repoPathKey(resolved);
   const reg = readRegistry();
   reg.last_active_repo = resolved;
 
@@ -73,14 +110,15 @@ export function recordActiveRepo(repoRoot, { conversationId = '', workspacePaths
 
   reg.recent_repos = [
     resolved,
-    ...reg.recent_repos.filter((p) => path.resolve(p) !== resolved && hasSpecProject(p)),
+    ...reg.recent_repos.filter((p) => repoPathKey(p) !== resolvedKey && hasSpecProject(p)),
   ].slice(0, MAX_RECENT);
 
   if (Array.isArray(workspacePaths) && workspacePaths.length > 0) {
     const cleanWs = workspacePaths
       .filter((w) => typeof w === 'string' && w.trim())
-      .map((w) => path.resolve(w));
-    reg.workspaces = Array.from(new Set([...cleanWs, ...reg.workspaces])).slice(0, 15);
+      .map((w) => normalizeFsPath(w))
+      .filter(Boolean);
+    reg.workspaces = dedupeRepoPaths([...cleanWs, ...reg.workspaces]).slice(0, 15);
   }
 
   writeRegistry(reg);
@@ -88,12 +126,13 @@ export function recordActiveRepo(repoRoot, { conversationId = '', workspacePaths
 
 export function recordWorkspaceRoots(workspacePaths = [], conversationId = '') {
   const cleanWs = workspacePaths
-    .filter((w) => typeof w === 'string' && w.trim() && fs.existsSync(w))
-    .map((w) => path.resolve(w));
+    .filter((w) => typeof w === 'string' && w.trim())
+    .map((w) => normalizeFsPath(w))
+    .filter((w) => w && fs.existsSync(w));
   if (cleanWs.length === 0) return;
 
   const reg = readRegistry();
-  reg.workspaces = Array.from(new Set([...cleanWs, ...reg.workspaces])).slice(0, 15);
+  reg.workspaces = dedupeRepoPaths([...cleanWs, ...reg.workspaces]).slice(0, 15);
 
   // If one of the workspaces directly holds a .spec project and conv isn't bound yet, bind it
   if (conversationId && !reg.by_conversation[conversationId]) {
@@ -112,9 +151,9 @@ export function discoverSpecRepos(extraRoots = []) {
   const seen = new Set();
 
   function addCandidate(p) {
-    if (!p) return;
-    const clean = path.resolve(p);
-    const key = process.platform === 'win32' ? clean.toLowerCase() : clean;
+    const clean = normalizeFsPath(p);
+    if (!clean) return;
+    const key = repoPathKey(clean);
     if (seen.has(key) || isEphemeralTempPath(clean)) return;
     if (hasSpecProject(clean)) {
       seen.add(key);
@@ -126,7 +165,7 @@ export function discoverSpecRepos(extraRoots = []) {
   for (const r of reg.recent_repos) addCandidate(r);
 
   // Scan up to depth 2 under registered workspaces + extraRoots (e.g. demo/demo05)
-  const scanBases = Array.from(new Set([...extraRoots, ...reg.workspaces]));
+  const scanBases = dedupeRepoPaths([...extraRoots, ...reg.workspaces]);
   const skipDirs = new Set(['node_modules', '.git', 'dist', 'dist-ui', '.spec', '.specflow', '.pi', '.agents']);
 
   function scanDir(dir, depth) {
@@ -148,34 +187,39 @@ export function discoverSpecRepos(extraRoots = []) {
   }
 
   for (const base of scanBases) {
-    if (base && fs.existsSync(base)) scanDir(path.resolve(base), 0);
+    if (base && fs.existsSync(base)) scanDir(base, 0);
   }
 
   return found;
 }
 
 export function resolveTargetRepo({ requestedRepo = '', conversationId = '', fallbackRoot = '' } = {}) {
-  const available = discoverSpecRepos(fallbackRoot ? [fallbackRoot] : []);
+  const cleanFallback = normalizeFsPath(fallbackRoot);
+  const available = discoverSpecRepos(cleanFallback ? [cleanFallback] : []);
   const reg = readRegistry();
 
+  function pickCanonical(candidate) {
+    const clean = normalizeFsPath(candidate);
+    const key = repoPathKey(clean);
+    const existing = available.find((a) => repoPathKey(a) === key);
+    const active = existing || clean;
+    return { activeRepo: active, availableRepos: dedupeRepoPaths([active, ...available]) };
+  }
+
   if (requestedRepo && hasSpecProject(requestedRepo)) {
-    const clean = path.resolve(requestedRepo);
-    return { activeRepo: clean, availableRepos: Array.from(new Set([clean, ...available])) };
+    return pickCanonical(requestedRepo);
   }
 
   if (conversationId && reg.by_conversation[conversationId] && hasSpecProject(reg.by_conversation[conversationId])) {
-    const clean = path.resolve(reg.by_conversation[conversationId]);
-    return { activeRepo: clean, availableRepos: Array.from(new Set([clean, ...available])) };
+    return pickCanonical(reg.by_conversation[conversationId]);
   }
 
-  if (fallbackRoot && hasSpecProject(fallbackRoot)) {
-    const clean = path.resolve(fallbackRoot);
-    return { activeRepo: clean, availableRepos: Array.from(new Set([clean, ...available])) };
+  if (cleanFallback && hasSpecProject(cleanFallback)) {
+    return pickCanonical(cleanFallback);
   }
 
   if (reg.last_active_repo && hasSpecProject(reg.last_active_repo)) {
-    const clean = path.resolve(reg.last_active_repo);
-    return { activeRepo: clean, availableRepos: Array.from(new Set([clean, ...available])) };
+    return pickCanonical(reg.last_active_repo);
   }
 
   return {

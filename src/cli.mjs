@@ -1,45 +1,124 @@
 import path from 'node:path';
-import { findRepoRoot, initDatabase, inspectDatabaseTables } from './db.mjs';
+import { findRepoRoot, hasTable, initDatabase, inspectDatabaseTables } from './db.mjs';
 import {
   addQuestion,
+  clearCharter,
   commitWave,
   computeStatus,
+  exportSpecPack,
+  importSpecPack,
+  removeFeature,
   removeFlow,
-  removeReq,
+  removeModule,
+  removeQuestion,
   resolveQuestion,
+  setCharter,
+  upsertFeature,
   upsertFlow,
-  upsertReq,
-  verifyReqs,
+  upsertModule,
+  verifyFeatures,
   writeSnapshot,
 } from './engine.mjs';
 import { ensureGitRepo } from './git.mjs';
-import { recordActiveRepo } from './registry.mjs';
+import { hasSpecProject, recordActiveRepo } from './registry.mjs';
 import { installSkill, SKILL_MD } from './skills.mjs';
 import { startUiServer } from './server.mjs';
 
-const VERSION = '0.4.0';
+export const VERSION = '1.0.0';
 
-const HELP_TEXT = `spec v${VERSION} — SQLite 需求图谱 · 六视图工作台 · 自动 Git 存档
+const HELP_TEXT = `spec v${VERSION} — 极简四块产品图谱 · 原型草图预览 · 验证自动去重 · 分波存档与子树 Fork
 
 用法:
-  spec init [--pi] [--claude] [--agents] [--no-git] [--dir <path>]
+  spec init [--pi] [--claude] [--agents] [--no-git] [--dir <path>] [--json]
   spec status [--focus] [--json]
-  spec req set <id> --title <标题> [--module <模块>] [--step <"1.旅程步骤">] [--tier <mvp|v1|v2|cut>] [--rule <规则例子>] [--deps R1,R2] [--files a.ts,b.ts] [--test <命令>]
-  spec req rm <id>
-  spec req ls [--json]
-  spec flow set <id> --from <原状态> --to <新状态> [--scene <功能场景>] [--when <触发条件>] [--reqs R1,R2]
+
+  # 板块 1：产品总纲（Charter）
+  spec charter set [--goal <一句话目标>] [--form <cli|web|desktop>] [--note <窗口/视觉基调>] [--non-goals <红线1,红线2>]
+  spec charter show [--json]
+  spec charter clear
+
+  # 板块 3：两层功能模块树（Modules/Screens -> Features）
+  spec mod set <id> --title <标题> [--kind <module|screen>] [--resp <一句话职责边界>] [--layout <空间分栏说明>] [--prototype <.spec/prototypes/xx.html>]
+  spec mod rm <id> [--force]
+  spec mod ls [--kind <module|screen>] [--json]
+
+  spec feat set <id> --parent <模块ID> --title <标题> [--rule <确定性业务规则>] [--deps F1,F2] [--plan <active|later|cut>] [--verify <可执行验收命令>]
+  spec feat rm <id>
+  spec feat ls [--parent <模块ID>] [--plan <active|later|cut>] [--json]
+
+  # 板块 2：业务闭环（Flows，按需启用，无状态工具可为空）
+  spec flow set <id> --from <原状态> --to <新状态> [--scene <业务场景>] [--when <触发条件>] [--features F1,F2] [--terminal]
   spec flow rm <id>
-  spec flow ls [--json]
-  spec q add <id> --ask <问题> [--blocks R1,R2]
-  spec q resolve <id> [--answer <结论>]
+  spec flow ls [--scene <业务场景>] [--json]
+
+  # 板块 4：拍板决策（Questions）
+  spec q add <id> --ask <问题与推荐项> [--blocks M1,F1]
+  spec q resolve <id> [--answer <拍板结论>]
+  spec q rm <id>
   spec q ls [--all] [--json]
-  spec verify [<id>] [--all] [--json]
+
+  # 跨项目子树导出与 Fork 复用
+  spec export [--module M1,S1] [-o <pack.spec-pack.json>] [--json]
+  spec import <pack.spec-pack.json> [--prefix <ID前缀>] [--keep-answers] [--overwrite-charter] [--dir <path>] [--json]
+  spec fork <pack.spec-pack.json> [--prefix <ID前缀>] [--keep-answers] [--dir <path>] [--json]
+
+  # 验证去重与真分波归档
+  spec verify [<featureId|moduleId>] [--all] [--json]
   spec commit [-m <提交说明>] [--json]
-  spec db [--table <reqs|req_deps|questions|verifications|flows>] [--json]
+
+  # 诊断、工作台与技能安装
+  spec db [--table <charter|modules|features|feature_deps|flows|questions|verifications>] [--json]
   spec ui [--port 4310]
   spec skill install [<pi|claude|agents>] [--target <pi|claude|agents>]
   spec skill show
 `;
+
+const BOOLEAN_FLAGS = new Set([
+  'help',
+  'version',
+  'json',
+  'focus',
+  'all',
+  'pi',
+  'claude',
+  'agents',
+  'no-git',
+  'terminal',
+  'no-terminal',
+  'final',
+  'force',
+  'keep-answers',
+  'reopen-questions',
+  'overwrite-charter',
+]);
+
+const REPEATABLE_CSV_FLAGS = new Set([
+  'deps',
+  'blocks',
+  'features',
+  'feats',
+  'reqs',
+  'module',
+  'modules',
+  'mod',
+  'non-goals',
+  'non-goal',
+  'redlines',
+]);
+
+function assignFlag(flags, key, value) {
+  if (
+    REPEATABLE_CSV_FLAGS.has(key) &&
+    typeof flags[key] === 'string' &&
+    typeof value === 'string' &&
+    flags[key] &&
+    value
+  ) {
+    flags[key] = `${flags[key]},${value}`;
+  } else {
+    flags[key] = value;
+  }
+}
 
 function parseArgs(argv) {
   const positionals = [];
@@ -49,19 +128,23 @@ function parseArgs(argv) {
     if (token.startsWith('--')) {
       const eqIdx = token.indexOf('=');
       if (eqIdx !== -1) {
-        flags[token.slice(2, eqIdx)] = token.slice(eqIdx + 1);
+        const k = token.slice(2, eqIdx);
+        const v = token.slice(eqIdx + 1);
+        assignFlag(flags, k, BOOLEAN_FLAGS.has(k) ? v !== 'false' && v !== '0' : v);
       } else {
         const key = token.slice(2);
-        const next = argv[i + 1];
-        if (next !== undefined && !next.startsWith('-')) {
-          flags[key] = next;
-          i++;
+        if (BOOLEAN_FLAGS.has(key)) {
+          flags[key] = true;
+        } else if (argv[i + 1] !== undefined) {
+          assignFlag(flags, key, argv[++i]);
         } else {
           flags[key] = true;
         }
       }
     } else if (token === '-m') {
       flags.message = argv[++i] || '';
+    } else if (token === '-o') {
+      flags.out = argv[++i] || '';
     } else if (token === '-h') {
       flags.help = true;
     } else if (token === '-v') {
@@ -78,6 +161,15 @@ function splitCsv(val) {
   if (val === true || val === '') return [];
   return String(val)
     .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function splitNonGoals(val) {
+  if (val === undefined) return undefined;
+  if (val === true || val === '') return [];
+  return String(val)
+    .split(/[,;，；\n]+/)
     .map((s) => s.trim())
     .filter(Boolean);
 }
@@ -99,43 +191,94 @@ const STATE_ICON = {
   building: '⚡',
   stale: '🟠',
   failed: '🔴',
+  later: '⏳',
   cut: '✂️',
 };
 
 function printStatusText(st) {
   const s = st.summary;
   const gitStr = st.git?.enabled ? ` ｜ 📦 Git 存档 ${st.git.total_commits} 次` : '';
-  console.log(`spec (${st.repo_root})`);
+  console.log(`spec v${VERSION} (${st.repo_root})${st.is_legacy ? ' [旧版图谱只读兼容]' : ''}`);
+
+  if (st.charter?.goal || st.charter?.form || st.charter?.non_goals?.length > 0) {
+    const formTag = st.charter.form
+      ? `[${st.charter.form.toUpperCase()}${st.charter.form_note ? ` · ${st.charter.form_note}` : ''}] `
+      : '';
+    const redlineStr =
+      st.charter.non_goals.length > 0 ? ` ｜ 🚫 不做: ${st.charter.non_goals.join(' / ')}` : '';
+    console.log(`🧭 总纲: ${formTag}${st.charter.goal || '(未设目标)'}${redlineStr}`);
+  }
+
   console.log(
-    `有效 ${s.active_total} ｜ ✅ 已落地 ${s.green} ｜ 🟡 待拍板 ${s.question} ｜ 🔒 等前置 ${s.waiting} ｜ 🎯 就绪 ${s.ready} ｜ ⚡ 建造中 ${s.building} ｜ 🟠 需重验 ${s.stale} ｜ 🔴 失败 ${s.failed}${s.cut > 0 ? ` ｜ ✂️ 延后 ${s.cut}` : ''}${gitStr}`
+    `模块 ${s.module_count} · 界面 ${s.screen_count} ｜ 本波必做(active) ${s.active_total}：✅ 已落地 ${s.green} · 🟡 待拍板 ${s.question} · 🔒 等前置 ${s.waiting} · 🎯 就绪 ${s.ready} · 🟠 需重验 ${s.stale} · 🔴 失败 ${s.failed}${s.later > 0 ? ` ｜ ⏳ 后续(later) ${s.later}` : ''}${s.cut > 0 ? ` ｜ ✂️ 砍掉(cut) ${s.cut}` : ''}${gitStr}`
   );
   console.log(
     st.can_code
-      ? `编码许可: ✅ 允许（当前可推进: ${st.next_ready.join(', ') || '无'}）｜ 存档就绪: ${st.can_commit ? '✅ 可执行 spec commit' : '⏳ 待全部跑绿'}`
-      : `编码许可: ⛔ 暂停（${st.code_block_reason}）`
+      ? `编码许可: ✅ 允许（当前可推进: ${st.next_ready.join(', ') || '无'}）｜ 波次归档: ${st.can_commit ? '✅ 可执行 spec commit' : '⏳ 待 active 功能全部跑绿'}`
+      : `编码许可: ⛔ 拦截业务源码写入（${st.code_block_reason}）`
   );
 
+  if (st.charter_warnings.length > 0) {
+    console.log('\n⚠️ 总纲元约束提示:');
+    for (const w of st.charter_warnings) console.log(`  - ${w}`);
+  }
+
   if (st.broken_warnings.length > 0) {
-    console.log('\n⚠️ 依赖/版本切刀告警:');
+    console.log('\n⚠️ 波次依赖倒挂告警:');
     for (const w of st.broken_warnings) console.log(`  - ${w}`);
   }
 
+  if (st.flow_warnings.length > 0) {
+    console.log('\n⚠️ 业务状态闭环元约束告警:');
+    for (const w of st.flow_warnings) console.log(`  - ${w.message}`);
+  }
+
   if (st.open_questions.length > 0) {
-    console.log('\n未决问题:');
+    console.log('\n未决拍板问题:');
     for (const q of st.open_questions) {
       console.log(`  🟡 ${q.id} [阻塞: ${q.blocks.join(', ') || '全局'}] ${q.ask}`);
     }
   }
 
-  console.log('\n需求列表:');
-  if (st.reqs.length === 0) {
+  console.log('\n产品功能模块树:');
+  if (st.modules.length === 0 && st.features.length === 0) {
     console.log('  (空)');
   } else {
-    for (const r of st.reqs) {
-      const depsStr = r.deps.length ? ` <- [${r.deps.join(', ')}]` : '';
-      const waitStr = r.state === 'waiting' && r.waiting_on.length ? ` (等 ${r.waiting_on.join(', ')})` : '';
-      const reason = r.stale_reason ? ` (${r.stale_reason})` : '';
-      console.log(`  ${STATE_ICON[r.state]} ${r.id} [${r.module}|${r.tier}] ${r.title}${depsStr}${waitStr}${reason}`);
+    const featsByMod = new Map();
+    for (const f of st.features) {
+      if (!featsByMod.has(f.parent_id)) featsByMod.set(f.parent_id, []);
+      featsByMod.get(f.parent_id).push(f);
+    }
+
+    for (const m of st.modules) {
+      const children = featsByMod.get(m.id) || [];
+      if (st.features.length < st.all_features_count && children.length === 0) continue;
+      const icon = m.kind === 'screen' ? '🖥️' : '📦';
+      const protoTag =
+        m.kind === 'screen' && m.prototype
+          ? ` [原型: ${m.prototype}${m.prototype_exists ? ' ✓' : ' (待生成)'}]`
+          : '';
+      console.log(
+        `  ${icon} ${m.id} (${m.kind}) ${m.title}${m.responsibility ? ` — ${m.responsibility}` : ''}${protoTag}`
+      );
+      if (m.kind === 'screen' && m.layout) {
+        console.log(`     └─ 布局: ${m.layout}`);
+      }
+      if (children.length === 0) {
+        console.log('     (暂无下属原子功能)');
+      } else {
+        for (const f of children) {
+          const depsStr = f.deps.length ? ` <- [${f.deps.join(', ')}]` : '';
+          const waitStr =
+            f.state === 'waiting' && f.waiting_on.length
+              ? ` (等 ${f.waiting_on.join(', ')})`
+              : '';
+          const reason = f.stale_reason ? ` (${f.stale_reason})` : '';
+          console.log(
+            `     ${STATE_ICON[f.state] || '•'} ${f.id} [${f.plan}] ${f.title}${depsStr}${waitStr}${reason}`
+          );
+        }
+      }
     }
   }
 }
@@ -160,14 +303,22 @@ export async function runCli(argv) {
       const dbPath = initDatabase(root);
       const snapPath = writeSnapshot(root);
       recordActiveRepo(root);
-      const gitInfo = flags['no-git'] ? { git_initialized: false, git_enabled: false } : ensureGitRepo(root);
+      const gitInfo = flags['no-git']
+        ? { git_initialized: false, git_enabled: false }
+        : ensureGitRepo(root);
       const installed = [];
       if (flags.pi) installed.push(installSkill(root, 'pi'));
       if (flags.claude) installed.push(installSkill(root, 'claude'));
       if (flags.agents) installed.push(installSkill(root, 'agents'));
 
       if (flags.json) {
-        console.log(JSON.stringify({ db_path: dbPath, snapshot_path: snapPath, ...gitInfo, installed_skills: installed }, null, 2));
+        console.log(
+          JSON.stringify(
+            { db_path: dbPath, snapshot_path: snapPath, ...gitInfo, installed_skills: installed },
+            null,
+            2
+          )
+        );
       } else {
         console.log(`已初始化状态库: ${dbPath}`);
         console.log(`已生成可读快照: ${snapPath}`);
@@ -183,13 +334,55 @@ export async function runCli(argv) {
         return 0;
       }
       if (sub === 'install') {
-        const root = flags.dir ? path.resolve(String(flags.dir)) : findRepoRoot(process.cwd()) || process.cwd();
+        const root = flags.dir
+          ? path.resolve(String(flags.dir))
+          : findRepoRoot(process.cwd()) || process.cwd();
         const target = String(flags.target || rest[0] || 'pi');
         const dest = installSkill(root, target);
         console.log(`已安装 ${target} Skill: ${dest}`);
         return 0;
       }
       throw new Error('用法: spec skill show | spec skill install [<pi|claude|agents>]');
+    }
+
+    // `spec fork` / `spec import` can initialize target `--dir` if it doesn't have `.spec` yet
+    if (cmd === 'fork' || cmd === 'import' || (cmd === 'pack' && (sub === 'import' || sub === 'fork'))) {
+      const packFile = cmd === 'pack' ? rest[0] : sub;
+      if (!packFile) {
+        throw new Error('用法: spec import <pack.spec-pack.json> [--prefix <前缀>] [--keep-answers]');
+      }
+      let root = '';
+      if (flags.dir) {
+        root = path.resolve(String(flags.dir));
+        if (!hasSpecProject(root)) {
+          initDatabase(root);
+          if (!flags['no-git']) ensureGitRepo(root);
+        }
+      } else {
+        root = resolveRoot(flags);
+      }
+      recordActiveRepo(root);
+
+      const res = importSpecPack(root, packFile, {
+        prefix: flags.prefix ? String(flags.prefix) : '',
+        keepAnswers: Boolean(flags['keep-answers']) && !flags['reopen-questions'],
+        overwriteCharter: Boolean(flags['overwrite-charter']),
+      });
+
+      if (flags.json) {
+        console.log(JSON.stringify(res, null, 2));
+      } else {
+        console.log(
+          `✅ 已导入子树包至 ${root}${res.prefix ? ` (ID 前缀: ${res.prefix})` : ''}：模块 ${res.imported_modules.length} 个 · 功能 ${res.imported_features.length} 项 · 状态流 ${res.imported_flows.length} 条 · 问题模板 ${res.imported_questions.length} 项`
+        );
+      }
+      return 0;
+    }
+
+    if (cmd === 'req') {
+      throw new Error(
+        'spec 1.0 已用两层产品模块树替代散装 req：请先运行 "spec mod set <M-ID> --title ..." 定义一级模块/界面，再运行 "spec feat set <F-ID> --parent <M-ID> --title ... --verify <命令>" 定义原子功能（已彻底移除 --files/--step/--tier）'
+      );
     }
 
     const root = resolveRoot(flags);
@@ -202,54 +395,189 @@ export async function runCli(argv) {
       return 0;
     }
 
-    if (cmd === 'req') {
+    if (cmd === 'charter') {
+      const hasSetFlags =
+        flags.goal !== undefined ||
+        flags.form !== undefined ||
+        flags.note !== undefined ||
+        flags['form-note'] !== undefined ||
+        flags.tone !== undefined ||
+        flags.style !== undefined ||
+        flags['non-goals'] !== undefined ||
+        flags['non-goal'] !== undefined ||
+        flags.redlines !== undefined;
+
+      if (sub === 'set' || (!sub && hasSetFlags)) {
+        const noteVal =
+          flags.note ?? flags['form-note'] ?? flags.tone ?? flags.style;
+        const nonGoalsVal =
+          flags['non-goals'] ?? flags['non-goal'] ?? flags.redlines;
+        const res = setCharter(root, {
+          goal: flags.goal,
+          form: flags.form,
+          form_note: noteVal,
+          non_goals: splitNonGoals(nonGoalsVal),
+        });
+        if (flags.json) {
+          console.log(JSON.stringify(res, null, 2));
+        } else {
+          console.log(
+            `✅ 已更新产品总纲 [${res.form ? res.form.toUpperCase() : '未定形态'}]：${res.goal || '(未设目标)'}${res.is_locked ? '（边界已锁定）' : '（⚠️ 仍有总纲项待填）'}`
+          );
+        }
+        return 0;
+      }
+
+      if (sub === 'clear') {
+        const res = clearCharter(root);
+        if (flags.json) console.log(JSON.stringify(res, null, 2));
+        else console.log('已清空产品总纲');
+        return 0;
+      }
+
+      if (!sub || sub === 'show') {
+        const st = computeStatus(root, { includeGit: false });
+        if (flags.json) {
+          console.log(
+            JSON.stringify(
+              { charter: st.charter, charter_warnings: st.charter_warnings },
+              null,
+              2
+            )
+          );
+        } else {
+          const c = st.charter;
+          console.log(`目标 (goal): ${c.goal || '(未填写)'}`);
+          console.log(
+            `形态 (form): ${c.form || '(未填写)'}${c.form_note ? ` — ${c.form_note}` : ''}`
+          );
+          console.log(
+            `不做红线 (non_goals): ${c.non_goals.length ? c.non_goals.join(' ｜ ') : '(未填写)'}`
+          );
+          for (const w of st.charter_warnings) console.log(`⚠️ ${w}`);
+        }
+        return 0;
+      }
+
+      throw new Error('用法: spec charter <set|show|clear> ...');
+    }
+
+    if (cmd === 'mod' || cmd === 'module' || cmd === 'screen') {
+      const defaultKind = cmd === 'screen' ? 'screen' : undefined;
       if (sub === 'set') {
         const id = rest[0];
-        const res = upsertReq(root, {
+        const res = upsertModule(root, {
           id,
           title: flags.title,
-          module: flags.module,
-          step: flags.step,
-          tier: flags.tier,
-          rule: flags.rule,
-          deps: splitCsv(flags.deps),
-          files: splitCsv(flags.files),
-          test_cmd: flags.test,
+          kind: flags.kind ?? defaultKind,
+          responsibility: flags.resp ?? flags.responsibility ?? flags.desc,
+          layout: flags.layout,
+          prototype: flags.prototype ?? flags.proto,
         });
         if (flags.json) console.log(JSON.stringify(res, null, 2));
-        else console.log(`${res.created ? '已新增' : '已更新'}需求 ${res.id} [${res.module} · ${res.tier}]: ${res.title}`);
+        else {
+          console.log(
+            `${res.created ? '已新增' : '已更新'}一级${res.kind === 'screen' ? '界面(screen)' : '模块(module)'} ${res.id}: ${res.title}${res.prototype ? ` [原型: ${res.prototype}]` : ''}`
+          );
+        }
         return 0;
       }
       if (sub === 'rm') {
         const id = rest[0];
-        const res = removeReq(root, id);
+        const res = removeModule(root, id, { force: Boolean(flags.force) });
         if (flags.json) console.log(JSON.stringify(res, null, 2));
-        else console.log(`已删除需求 ${res.removed}`);
+        else {
+          console.log(
+            `已删除模块 ${res.removed}${res.removed_features.length ? `（级联移除功能: ${res.removed_features.join(', ')}）` : ''}`
+          );
+        }
         return 0;
       }
-      if (sub === 'ls') {
+      if (sub === 'ls' || !sub) {
+        const st = computeStatus(root, { includeGit: false });
+        const filterKind = flags.kind || defaultKind;
+        const list = filterKind
+          ? st.modules.filter((m) => m.kind === filterKind)
+          : st.modules;
+        if (flags.json) console.log(JSON.stringify(list, null, 2));
+        else if (list.length === 0) console.log('暂无一级模块/界面节点');
+        else {
+          for (const m of list) {
+            const icon = m.kind === 'screen' ? '🖥️' : '📦';
+            console.log(
+              `${icon} ${m.id} [${m.kind}] ${m.title} (active ${m.green_count}/${m.active_count} 绿)${m.responsibility ? ` — ${m.responsibility}` : ''}${m.prototype ? ` | 原型: ${m.prototype}` : ''}`
+            );
+          }
+        }
+        return 0;
+      }
+      throw new Error('用法: spec mod <set|rm|ls> ...');
+    }
+
+    if (cmd === 'feat' || cmd === 'feature') {
+      if (sub === 'set') {
+        const id = rest[0];
+        const res = upsertFeature(root, {
+          id,
+          parent_id: flags.parent ?? flags.module ?? flags.mod,
+          title: flags.title,
+          rule: flags.rule,
+          deps: splitCsv(flags.deps),
+          plan: flags.plan,
+          verify_cmd: flags.verify ?? flags['verify-cmd'] ?? flags.test,
+          files: flags.files,
+        });
+        if (flags.json) console.log(JSON.stringify(res, null, 2));
+        else {
+          console.log(
+            `${res.created ? '已新增' : '已更新'}功能 ${res.id} [归属 ${res.parent_id} · ${res.plan}]: ${res.title}`
+          );
+        }
+        return 0;
+      }
+      if (sub === 'rm') {
+        const id = rest[0];
+        const res = removeFeature(root, id);
+        if (flags.json) console.log(JSON.stringify(res, null, 2));
+        else console.log(`已删除功能 ${res.removed}`);
+        return 0;
+      }
+      if (sub === 'ls' || !sub) {
         const st = computeStatus(root);
-        if (flags.json) console.log(JSON.stringify(st.reqs, null, 2));
-        else printStatusText(st);
+        let list = st.features;
+        const parentFilter = flags.parent ?? flags.module ?? flags.mod;
+        if (parentFilter) list = list.filter((f) => f.parent_id === String(parentFilter));
+        if (flags.plan) list = list.filter((f) => f.plan === String(flags.plan));
+        if (flags.json) console.log(JSON.stringify(list, null, 2));
+        else printStatusText({ ...st, features: list });
         return 0;
       }
-      throw new Error('用法: spec req <set|rm|ls> ...');
+      throw new Error('用法: spec feat <set|rm|ls> ...');
     }
 
     if (cmd === 'flow') {
       if (sub === 'set') {
         const id = rest[0];
+        const isTerminalFlag = flags['no-terminal']
+          ? false
+          : flags.terminal || flags.final
+            ? true
+            : undefined;
         const res = upsertFlow(root, {
           id,
-          scene: flags.scene,
-          entity: flags.entity,
+          scene: flags.scene ?? flags.entity,
           from_state: flags.from,
           to_state: flags.to,
           trigger_event: flags.when,
-          reqs: splitCsv(flags.reqs),
+          features: splitCsv(flags.features ?? flags.feats ?? flags.reqs),
+          is_terminal: isTerminalFlag,
         });
         if (flags.json) console.log(JSON.stringify(res, null, 2));
-        else console.log(`${res.created ? '已新增' : '已更新'}状态流转 ${res.id} [${res.scene}]: ${res.from_state} -> ${res.to_state}`);
+        else {
+          console.log(
+            `${res.created ? '已新增' : '已更新'}状态流转 ${res.id} [${res.scene}]: ${res.from_state} -> ${res.to_state}${res.is_terminal ? ' (终态)' : ''}`
+          );
+        }
         return 0;
       }
       if (sub === 'rm') {
@@ -259,13 +587,24 @@ export async function runCli(argv) {
         else console.log(`已删除状态流转 ${res.removed}`);
         return 0;
       }
-      if (sub === 'ls') {
-        const st = computeStatus(root);
-        if (flags.json) console.log(JSON.stringify(st.flows, null, 2));
-        else if (st.flows.length === 0) console.log('暂无业务状态流转记录');
-        else {
-          for (const f of st.flows) {
-            console.log(`🔄 ${f.id} [${f.entity}] ${f.from_state} ──(${f.trigger_event || '触发'})──▶ ${f.to_state}  (需求: ${f.reqs.join(', ') || '无'})`);
+      if (sub === 'ls' || !sub) {
+        const st = computeStatus(root, { includeGit: false });
+        const list = flags.scene
+          ? st.flows.filter((f) => f.scene === String(flags.scene))
+          : st.flows;
+        if (flags.json) {
+          console.log(JSON.stringify(list, null, 2));
+        } else if (list.length === 0) {
+          console.log('暂无业务状态流转记录（无状态工具允许为空）');
+        } else {
+          for (const fl of list) {
+            console.log(
+              `🔄 ${fl.id} [${fl.scene}] ${fl.from_state} ──(${fl.trigger_event || '触发'})──▶ ${fl.to_state}${fl.is_terminal ? '[终态]' : ''}  (承接功能: ${fl.features.join(', ') || '⚠️无'})`
+            );
+          }
+          if (st.flow_warnings.length > 0) {
+            console.log('\n⚠️ 状态闭环元约束提示:');
+            for (const w of st.flow_warnings) console.log(`  - ${w.message}`);
           }
         }
         return 0;
@@ -282,7 +621,9 @@ export async function runCli(argv) {
           blocks: splitCsv(flags.blocks) || [],
         });
         if (flags.json) console.log(JSON.stringify(res, null, 2));
-        else console.log(`已登记未决问题 ${res.id} (阻塞: ${res.blocks.join(', ') || '全局'})`);
+        else {
+          console.log(`已登记未决问题 ${res.id} (阻塞: ${res.blocks.join(', ') || '全局'})`);
+        }
         return 0;
       }
       if (sub === 'resolve') {
@@ -292,37 +633,94 @@ export async function runCli(argv) {
         else console.log(`已结清问题 ${res.id}`);
         return 0;
       }
-      if (sub === 'ls') {
+      if (sub === 'rm') {
+        const id = rest[0];
+        const res = removeQuestion(root, id);
+        if (flags.json) console.log(JSON.stringify(res, null, 2));
+        else console.log(`已删除问题 ${res.removed}`);
+        return 0;
+      }
+      if (sub === 'ls' || !sub) {
         const st = computeStatus(root);
         const list = flags.all ? st.questions : st.open_questions;
         if (flags.json) console.log(JSON.stringify(list, null, 2));
         else if (list.length === 0) console.log('无未决问题');
         else {
           for (const q of list) {
-            console.log(`${q.status === 'open' ? '🟡' : '✅'} ${q.id} [${q.blocks.join(', ') || '全局'}] ${q.ask}${q.answer ? ` => ${q.answer}` : ''}`);
+            console.log(
+              `${q.status === 'open' ? '🟡' : '✅'} ${q.id} [${q.blocks.join(', ') || '全局'}] ${q.ask}${q.answer ? ` => ${q.answer}` : ''}`
+            );
           }
         }
         return 0;
       }
-      throw new Error('用法: spec q <add|resolve|ls> ...');
+      throw new Error('用法: spec q <add|resolve|rm|ls> ...');
+    }
+
+    if (cmd === 'export' || (cmd === 'pack' && sub === 'export')) {
+      const positionalArg = cmd === 'pack' ? rest[0] : sub;
+      const looksLikePath =
+        positionalArg &&
+        (/\.json$/i.test(positionalArg) ||
+          positionalArg.includes('/') ||
+          positionalArg.includes('\\'));
+      const flagMods = splitCsv(flags.module ?? flags.modules ?? flags.mod) || [];
+      const posMods = positionalArg && !looksLikePath ? splitCsv(positionalArg) || [] : [];
+      const modIds = Array.from(new Set([...flagMods, ...posMods]));
+
+      let outFile = flags.out
+        ? String(flags.out)
+        : looksLikePath
+          ? String(positionalArg)
+          : '';
+      if (!outFile && !flags.json) {
+        const baseName =
+          modIds.length === 1 ? modIds[0] : modIds.length > 1 ? 'subtree' : 'project';
+        outFile = `${baseName}.spec-pack.json`;
+      }
+
+      const res = exportSpecPack(root, { moduleIds: modIds, outPath: outFile });
+      if (flags.json) {
+        console.log(JSON.stringify(outFile ? res : res.pack, null, 2));
+      } else {
+        console.log(
+          `✅ 已导出纯净子树包 (${res.summary.scope}) -> ${res.out_path}\n   包含：模块/界面 ${res.summary.modules} 个 · 功能规则 ${res.summary.features} 项 · 状态流转 ${res.summary.flows} 条 · 问题模板 ${res.summary.questions} 项`
+        );
+        if (res.dropped_external_deps.length > 0) {
+          console.log(
+            `   ℹ️ 已自动剥离 ${res.dropped_external_deps.length} 条跨子树外部依赖：${res.dropped_external_deps.map((d) => `${d.feature_id}->${d.dropped_dep_id}`).join(', ')}`
+          );
+        }
+      }
+      return 0;
     }
 
     if (cmd === 'verify') {
       const targetId = sub || null;
-      const res = verifyReqs(root, { targetId, all: Boolean(flags.all) });
+      const res = verifyFeatures(root, { targetId, all: Boolean(flags.all) });
       if (flags.json) {
         console.log(JSON.stringify(res, null, 2));
+      } else if (res.verified_count === 0) {
+        console.log('没有需要验证的本波 active 功能（均已落地跑绿）。');
       } else {
-        if (res.verified_count === 0) {
-          console.log('没有需要验证的需求（所有有效需求均已落地跑绿）。');
-        } else {
-          for (const r of res.results) {
-            console.log(`${r.passed ? '✅' : '🔴'} ${r.id} ${r.title} (${r.duration_ms}ms, exit ${r.exit_code})`);
-            if (!r.passed && r.output_excerpt) console.log(`   ${r.output_excerpt.replace(/\n/g, '\n   ')}`);
+        for (const r of res.results) {
+          const dedupNote = r.deduplicated
+            ? `复用 ${r.shared_with} 同命令结果, exit ${r.exit_code}`
+            : `${r.duration_ms}ms, exit ${r.exit_code}`;
+          console.log(`${r.passed ? '✅' : '🔴'} ${r.id} ${r.title} (${dedupNote})`);
+          if (!r.passed && !r.deduplicated && r.output_excerpt) {
+            console.log(`   ${r.output_excerpt.replace(/\n/g, '\n   ')}`);
           }
-          if (res.can_commit) {
-            console.log('\n✨ 全部有效需求均已落地！现在可运行 `spec commit -m "..."` 自动保存 Git 存档。');
-          }
+        }
+        if (res.deduplicated_count > 0) {
+          console.log(
+            `⚡ 命令自动合并去重：验证 ${res.verified_count} 项功能，仅实际执行 ${res.unique_commands_run} 条唯一命令（省去 ${res.deduplicated_count} 次重复构建/测试）`
+          );
+        }
+        if (res.can_commit) {
+          console.log(
+            '\n✨ 本波全部 active 功能均已跑绿！现在可运行 `spec commit -m "..."` 保存波次存档（later/cut 节点不阻塞提交）。'
+          );
         }
       }
       return res.all_passed ? 0 : 1;
@@ -334,7 +732,7 @@ export async function runCli(argv) {
       if (flags.json) {
         console.log(JSON.stringify(res, null, 2));
       } else if (res.committed) {
-        console.log(`✅ 已创建 Git 绿灯存档 [${res.commit_sha}]: ${res.message}`);
+        console.log(`✅ 已创建波次绿灯存档 [${res.commit_sha}]: ${res.message}`);
       } else {
         console.log(`ℹ️ ${res.note} (当前 HEAD: ${res.commit_sha || '无'})`);
       }
@@ -343,14 +741,18 @@ export async function runCli(argv) {
 
     if (cmd === 'db') {
       const info = inspectDatabaseTables(root);
-      const filtered = flags.table ? info.tables.filter((t) => t.name === flags.table) : info.tables;
+      const filtered = flags.table
+        ? info.tables.filter((t) => t.name === flags.table)
+        : info.tables;
       if (flags.json) {
         console.log(JSON.stringify({ db_path: info.db_path, tables: filtered }, null, 2));
       } else {
         console.log(`SQLite 数据库路径: ${info.db_path}\n`);
         for (const t of filtered) {
           console.log(`=== 表 ${t.name} (${t.row_count} 行) ===`);
-          console.log(`列定义: ${t.columns.map((c) => `${c.name}:${c.type}${c.pk ? '[PK]' : ''}`).join(', ')}`);
+          console.log(
+            `列定义: ${t.columns.map((c) => `${c.name}:${c.type}${c.pk ? '[PK]' : ''}`).join(', ')}`
+          );
           for (const row of t.rows.slice(0, 20)) {
             console.log(`  ${JSON.stringify(row)}`);
           }
@@ -364,7 +766,7 @@ export async function runCli(argv) {
     if (cmd === 'ui') {
       const port = flags.port ? Number(flags.port) : 4310;
       const srv = await startUiServer(root, port);
-      console.log(`spec 六视图工作台已启动: http://127.0.0.1:${srv.port}`);
+      console.log(`spec 1.0 三视图工作台已启动: http://127.0.0.1:${srv.port}`);
       console.log('按 Ctrl+C 退出。');
       await new Promise((resolve) => {
         process.on('SIGINT', async () => {

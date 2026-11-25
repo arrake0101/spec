@@ -16,7 +16,10 @@ function runGit(repoRoot, args) {
 }
 
 export function hasGitRepo(repoRoot) {
-  return fs.existsSync(path.join(repoRoot, '.git')) || runGit(repoRoot, ['rev-parse', '--is-inside-work-tree']).ok;
+  return (
+    fs.existsSync(path.join(repoRoot, '.git')) ||
+    runGit(repoRoot, ['rev-parse', '--is-inside-work-tree']).ok
+  );
 }
 
 export function ensureGitRepo(repoRoot) {
@@ -56,7 +59,6 @@ export function ensureGitRepo(repoRoot) {
     if (initRes.ok) initialized = true;
   }
 
-  // Ensure local fallback git user config if none set globally (important for clean automated commits)
   if (hasGitRepo(repoRoot)) {
     if (!runGit(repoRoot, ['config', 'user.name']).stdout) {
       runGit(repoRoot, ['config', 'user.name', 'spec-user']);
@@ -78,21 +80,23 @@ function parseCsvIds(raw = '') {
 
 function parseCommitTrailersAndSubject(rawSubject = '', rawBody = '') {
   let cleanSubject = String(rawSubject || '').trim();
-  let reqIds = [];
-  // Strip one or more trailing [spec: ...] tags while keeping the outermost active req list
+  let activeFeatureIds = [];
+
   while (true) {
     const inlineSpecMatch = cleanSubject.match(/\s*\[spec:\s*([^\]]+)\]\s*$/i);
     if (!inlineSpecMatch) break;
-    if (reqIds.length === 0) {
-      reqIds = parseCsvIds(inlineSpecMatch[1]);
+    if (activeFeatureIds.length === 0) {
+      activeFeatureIds = parseCsvIds(inlineSpecMatch[1]);
     }
     cleanSubject = cleanSubject.slice(0, inlineSpecMatch.index).trim() || cleanSubject;
   }
 
   let decisionIds = [];
-  let addedIds = [];
-  let updatedIds = [];
+  let addedModuleIds = [];
+  let addedFeatureIds = [];
+  let updatedFeatureIds = [];
   let hasWaveTrailer = false;
+
   const bodyLines = String(rawBody || '').split(/\r?\n/);
   for (const line of bodyLines) {
     const decMatch = line.match(/^Spec-Wave-Decisions:\s*(.+)$/i);
@@ -100,20 +104,25 @@ function parseCommitTrailersAndSubject(rawSubject = '', rawBody = '') {
       decisionIds = parseCsvIds(decMatch[1]);
       hasWaveTrailer = true;
     }
-    const addedMatch = line.match(/^Spec-Added-Reqs:\s*(.+)$/i);
-    if (addedMatch) {
-      addedIds = parseCsvIds(addedMatch[1]);
+    const modMatch = line.match(/^Spec-Added-Modules:\s*(.+)$/i);
+    if (modMatch) {
+      addedModuleIds = parseCsvIds(modMatch[1]);
       hasWaveTrailer = true;
     }
-    const updMatch = line.match(/^Spec-Updated-Reqs:\s*(.+)$/i);
-    if (updMatch) {
-      updatedIds = parseCsvIds(updMatch[1]);
+    const addedFeatMatch = line.match(/^Spec-Added-(?:Features|Reqs):\s*(.+)$/i);
+    if (addedFeatMatch) {
+      addedFeatureIds = parseCsvIds(addedFeatMatch[1]);
       hasWaveTrailer = true;
     }
-    const reqMatch = line.match(/^Spec-Active-Reqs:\s*(.+)$/i);
-    if (reqMatch) {
+    const updFeatMatch = line.match(/^Spec-Updated-(?:Features|Reqs):\s*(.+)$/i);
+    if (updFeatMatch) {
+      updatedFeatureIds = parseCsvIds(updFeatMatch[1]);
       hasWaveTrailer = true;
-      reqIds = parseCsvIds(reqMatch[1]);
+    }
+    const activeFeatMatch = line.match(/^Spec-Active-(?:Features|Reqs):\s*(.+)$/i);
+    if (activeFeatMatch) {
+      activeFeatureIds = parseCsvIds(activeFeatMatch[1]);
+      hasWaveTrailer = true;
     }
   }
 
@@ -121,9 +130,10 @@ function parseCommitTrailersAndSubject(rawSubject = '', rawBody = '') {
     subject: cleanSubject,
     has_wave_trailer: hasWaveTrailer,
     trailer_decisions: decisionIds,
-    trailer_added_reqs: addedIds,
-    trailer_updated_reqs: updatedIds,
-    trailer_reqs: reqIds,
+    trailer_added_modules: addedModuleIds,
+    trailer_added_features: addedFeatureIds,
+    trailer_updated_features: updatedFeatureIds,
+    trailer_active_features: activeFeatureIds,
   };
 }
 
@@ -151,7 +161,7 @@ export function getGitOverview(repoRoot) {
 
   const logRes =
     totalCommits > 0
-      ? runGit(repoRoot, ['log', '-n', '50', '--pretty=format:%h%x1f%H%x1f%s%x1f%cI%x1f%b%x1e'])
+      ? runGit(repoRoot, ['log', '-n', '1000', '--pretty=format:%h%x1f%H%x1f%s%x1f%cI%x1f%b%x1e'])
       : { ok: false, stdout: '' };
 
   const commits =
@@ -172,12 +182,16 @@ export function getGitOverview(repoRoot) {
               committed_at: committed_at.trim(),
               has_wave_trailer: parsed.has_wave_trailer,
               trailer_decisions: parsed.trailer_decisions,
-              trailer_added_reqs: parsed.trailer_added_reqs,
-              trailer_updated_reqs: parsed.trailer_updated_reqs,
-              trailer_reqs: parsed.trailer_reqs,
+              trailer_added_modules: parsed.trailer_added_modules,
+              trailer_added_features: parsed.trailer_added_features,
+              trailer_updated_features: parsed.trailer_updated_features,
+              trailer_active_features: parsed.trailer_active_features,
             };
           })
       : [];
+
+  const headLogPath = path.join(repoRoot, '.git', 'logs', 'HEAD');
+  const headLogMtimeMs = fs.existsSync(headLogPath) ? fs.statSync(headLogPath).mtimeMs : 0;
 
   return {
     enabled: true,
@@ -185,6 +199,7 @@ export function getGitOverview(repoRoot) {
     head_sha: headRes.stdout || '',
     total_commits: totalCommits,
     dirty_count: dirtyCount,
+    head_mtime_ms: headLogMtimeMs,
     commits,
   };
 }

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { computeStatus } from './engine.mjs';
+import { computeStatus, normalizePrototypeRelPath } from './engine.mjs';
 import { inspectDatabaseTables } from './db.mjs';
 import { resolveTargetRepo } from './registry.mjs';
 
@@ -12,12 +12,26 @@ export const DIST_UI_DIR = path.resolve(__dirname, '..', 'dist-ui');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
-  '.svg': 'image/svg+xml',
+  '.svg': 'image/svg+xml; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
   '.ico': 'image/x-icon',
+};
+
+const INLINE_IMAGE_MIMES = {
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
 };
 
 function sendJson(res, status, payload) {
@@ -28,25 +42,247 @@ function sendJson(res, status, payload) {
   res.end(JSON.stringify(payload));
 }
 
+function isStrictSubpath(parentDir, childPath) {
+  const p = process.platform === 'win32' ? path.resolve(parentDir).toLowerCase() : path.resolve(parentDir);
+  const c = process.platform === 'win32' ? path.resolve(childPath).toLowerCase() : path.resolve(childPath);
+  const rel = path.relative(p, c);
+  return Boolean(rel && !rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function assertSafePrototypeRealFile(protoDir, targetAbs) {
+  if (!isStrictSubpath(protoDir, targetAbs)) {
+    const err = new Error('原型路径必须位于 .spec/prototypes/ 目录内，禁止路径穿越');
+    err.statusCode = 403;
+    throw err;
+  }
+  const protoLstat = fs.lstatSync(protoDir);
+  if (protoLstat.isSymbolicLink() || !protoLstat.isDirectory()) {
+    const err = new Error('安全拦截：禁止将 .spec/prototypes 设置为符号链接');
+    err.statusCode = 403;
+    throw err;
+  }
+  const leafStat = fs.lstatSync(targetAbs);
+  if (leafStat.isSymbolicLink() || !leafStat.isFile()) {
+    const err = new Error('安全拦截：禁止通过符号链接或目录读取原型草图');
+    err.statusCode = 403;
+    throw err;
+  }
+  const realProtoDir = fs.realpathSync(protoDir);
+  const realTarget = fs.realpathSync(targetAbs);
+  if (!isStrictSubpath(realProtoDir, realTarget)) {
+    const err = new Error('安全拦截：禁止通过子目录符号链接或联接点越界读取文件');
+    err.statusCode = 403;
+    throw err;
+  }
+  return leafStat;
+}
+
+function isRelativeAssetRef(ref = '') {
+  const s = String(ref || '').trim();
+  if (!s || s.startsWith('#')) return false;
+  if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(s)) return false;
+  return true;
+}
+
+function resolveSafeSiblingAsset(protoDir, baseDir, rawRef) {
+  if (!isRelativeAssetRef(rawRef)) return null;
+  const cleanRef = String(rawRef).trim().split(/[?#]/)[0];
+  if (!cleanRef) return null;
+  const candidate = path.resolve(baseDir, cleanRef);
+  if (!fs.existsSync(candidate)) return null;
+  try {
+    assertSafePrototypeRealFile(protoDir, candidate);
+    return candidate;
+  } catch {
+    return null;
+  }
+}
+
+function buildRenderedPrototypeHtml(protoDir, absPath, ext, rawContent) {
+  if (ext === '.svg') {
+    return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:12px;min-height:100%;display:flex;align-items:center;justify-content:center;background:#ffffff;box-sizing:border-box}svg{max-width:100%;height:auto}</style></head><body>${rawContent}</body></html>`;
+  }
+  if (ext !== '.html' && ext !== '.htm') {
+    return rawContent;
+  }
+
+  const baseDir = path.dirname(absPath);
+  let html = rawContent;
+
+  // Inline local <link rel="stylesheet" href="./sub.css"> inside .spec/prototypes/
+  html = html.replace(/<link\b([^>]*?)\/?>/gi, (full, attrs) => {
+    if (!/\brel\s*=\s*["']?stylesheet["']?/i.test(attrs)) return full;
+    const hrefMatch = attrs.match(/\bhref\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i);
+    const rawHref = hrefMatch ? hrefMatch[1] ?? hrefMatch[2] ?? hrefMatch[3] : '';
+    const cssFile = resolveSafeSiblingAsset(protoDir, baseDir, rawHref);
+    if (!cssFile || path.extname(cssFile).toLowerCase() !== '.css') return full;
+    try {
+      const cssText = fs.readFileSync(cssFile, 'utf8').replace(/<\/style/gi, '<\\/style');
+      return `<style data-prototype-inline="${rawHref}">\n${cssText}\n</style>`;
+    } catch {
+      return full;
+    }
+  });
+
+  // Inline local <script src="./sub.js"></script> inside .spec/prototypes/
+  html = html.replace(/<script\b([^>]*?)>\s*<\/script>/gi, (full, attrs) => {
+    const srcMatch = attrs.match(/\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i);
+    const rawSrc = srcMatch ? srcMatch[1] ?? srcMatch[2] ?? srcMatch[3] : '';
+    const jsFile = resolveSafeSiblingAsset(protoDir, baseDir, rawSrc);
+    if (!jsFile || path.extname(jsFile).toLowerCase() !== '.js') return full;
+    try {
+      const jsText = fs.readFileSync(jsFile, 'utf8').replace(/<\/script/gi, '<\\/script');
+      return `<script data-prototype-inline="${rawSrc}">\n${jsText}\n</script>`;
+    } catch {
+      return full;
+    }
+  });
+
+  // Inline local <img src="./diagram.svg|png|..."> inside .spec/prototypes/ as data: URIs
+  html = html.replace(
+    /(<img\b[^>]*?\bsrc\s*=\s*)(?:"([^"]+)"|'([^']+)')/gi,
+    (full, prefixPart, dqRef, sqRef) => {
+      const rawSrc = dqRef ?? sqRef ?? '';
+      const imgFile = resolveSafeSiblingAsset(protoDir, baseDir, rawSrc);
+      if (!imgFile) return full;
+      const imgExt = path.extname(imgFile).toLowerCase();
+      const mime = INLINE_IMAGE_MIMES[imgExt];
+      if (!mime) return full;
+      try {
+        const stat = fs.statSync(imgFile);
+        if (stat.size > 2 * 1024 * 1024) return full;
+        const b64 = fs.readFileSync(imgFile).toString('base64');
+        const quote = dqRef !== undefined ? '"' : "'";
+        return `${prefixPart}${quote}data:${mime};base64,${b64}${quote}`;
+      } catch {
+        return full;
+      }
+    }
+  );
+
+  return html;
+}
+
+export function readPrototypePayload(repoRoot, rawRelPath) {
+  if (!repoRoot) {
+    const err = new Error('未指定有效的 Spec 项目目录');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (!rawRelPath || !String(rawRelPath).trim()) {
+    const err = new Error('缺少原型路径参数 path');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  let normRel = '';
+  try {
+    normRel = normalizePrototypeRelPath(repoRoot, rawRelPath);
+  } catch (e) {
+    const err = new Error(e.message);
+    err.statusCode = 403;
+    throw err;
+  }
+
+  const protoDir = path.resolve(repoRoot, '.spec', 'prototypes');
+  const absPath = path.resolve(repoRoot, normRel);
+  const ext = path.extname(absPath).toLowerCase();
+  const mimeType = MIME_TYPES[ext] || 'text/html; charset=utf-8';
+
+  if (!fs.existsSync(absPath)) {
+    return {
+      exists: false,
+      repo_root: repoRoot,
+      path: normRel,
+      content: '',
+      rendered_content: '',
+      size: 0,
+      mime_type: mimeType,
+      updated_at: null,
+    };
+  }
+
+  const stat = assertSafePrototypeRealFile(protoDir, absPath);
+  const content = fs.readFileSync(absPath, 'utf8');
+  const renderedContent = buildRenderedPrototypeHtml(protoDir, absPath, ext, content);
+
+  return {
+    exists: true,
+    repo_root: repoRoot,
+    path: normRel,
+    content,
+    rendered_content: renderedContent,
+    size: stat.size,
+    mime_type: mimeType,
+    updated_at: new Date(stat.mtimeMs).toISOString(),
+  };
+}
+
+function collectProtoDirStats(repoRoot) {
+  const protoDir = path.resolve(repoRoot, '.spec', 'prototypes');
+  if (!fs.existsSync(protoDir)) return [];
+  const out = [];
+  function walk(dir, depth) {
+    if (depth > 3 || out.length >= 60) return;
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const ent of entries) {
+      if (out.length >= 60) break;
+      const full = path.join(dir, ent.name);
+      if (ent.isSymbolicLink()) continue;
+      if (ent.isDirectory()) {
+        walk(full, depth + 1);
+      } else if (ent.isFile()) {
+        try {
+          const s = fs.statSync(full);
+          out.push([path.relative(protoDir, full).replace(/\\/g, '/'), s.size, s.mtimeMs]);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+  walk(protoDir, 0);
+  return out;
+}
+
 export function computeRepoDigest(repoRoot) {
   try {
     const st = computeStatus(repoRoot, { includeGit: false });
     const gitLogPath = path.join(repoRoot, '.git', 'logs', 'HEAD');
     const gitStat = fs.existsSync(gitLogPath) ? fs.statSync(gitLogPath) : null;
+    const protoStats = collectProtoDirStats(repoRoot);
+
     return crypto
       .createHash('sha256')
       .update(
         JSON.stringify({
           repo: repoRoot,
+          charter: st.charter,
           summary: st.summary,
-          reqs: st.reqs.map((r) => [
-            r.id,
-            r.state,
-            r.step,
-            r.tier,
-            r.req_hash,
-            r.updated_at,
-            r.last_verify?.verified_at,
+          modules: st.modules.map((m) => [
+            m.id,
+            m.title,
+            m.kind,
+            m.responsibility,
+            m.layout,
+            m.prototype,
+            m.updated_at,
+          ]),
+          proto_stats: protoStats,
+          features: st.features.map((f) => [
+            f.id,
+            f.parent_id,
+            f.state,
+            f.plan,
+            f.feat_hash,
+            f.updated_at,
+            f.last_verify?.verified_at,
           ]),
           questions: st.questions,
           flows: st.flows,
@@ -143,6 +379,41 @@ export function startUiServer(repoRoot, port = 4310) {
       return;
     }
 
+    if (pathname === '/api/prototype') {
+      try {
+        const { activeRepo } = resolveTargetRepo({
+          requestedRepo: parsed.searchParams.get('repo') || repoRoot,
+          conversationId: parsed.searchParams.get('conversationId') || '',
+          fallbackRoot: repoRoot,
+        });
+        const protoPath = parsed.searchParams.get('path') || '';
+        const payload = readPrototypePayload(activeRepo || repoRoot, protoPath);
+        const wantRaw =
+          parsed.searchParams.get('raw') === '1' || parsed.searchParams.get('raw') === 'true';
+
+        if (wantRaw) {
+          if (!payload.exists) {
+            res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+            res.end(`原型草图尚未生成: ${payload.path}`);
+            return;
+          }
+          res.writeHead(200, {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'Content-Security-Policy':
+              "sandbox allow-scripts allow-forms; default-src 'unsafe-inline' data: blob:;",
+          });
+          res.end(payload.rendered_content || payload.content);
+          return;
+        }
+
+        sendJson(res, 200, payload);
+      } catch (err) {
+        sendJson(res, err.statusCode || 500, { error: err.message });
+      }
+      return;
+    }
+
     if (pathname === '/api/db') {
       try {
         const target = parsed.searchParams.get('repo') || repoRoot;
@@ -173,7 +444,7 @@ export function startUiServer(repoRoot, port = 4310) {
 
     const relPath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
     const safePath = path.resolve(DIST_UI_DIR, relPath);
-    if (!safePath.startsWith(DIST_UI_DIR)) {
+    if (!isStrictSubpath(DIST_UI_DIR, safePath)) {
       res.writeHead(403);
       res.end('Forbidden');
       return;

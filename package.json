@@ -1,7 +1,7 @@
 {
   "name": "spec-cli",
-  "version": "0.4.0",
-  "description": "spec — SQLite 需求图谱 · 五阶段生命周期看板 · 故事地图 · 业务状态图 · 决策账本工作台",
+  "version": "1.0.0",
+  "description": "spec 1.0 — 极简四块产品图谱 · 原型草图内嵌预览 · 验证去重与分波存档 · 子树导出与 Fork 工作台",
   "type": "module",
   "bin": {
     "spec": "./bin/spec.mjs"

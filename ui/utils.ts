@@ -1,25 +1,25 @@
-import type { ReqItem, ReqState, ReqTier } from './types';
+import type { CharterForm, FeatureItem, FeaturePlan, FeatureState, ModuleItem } from './types';
 
 export const STATE_META: Record<
-  ReqState,
+  FeatureState,
   { label: string; short: string; color: string; bg: string; border: string }
 > = {
   green: {
-    label: '已落地（已知系统）',
+    label: '已落地（验收通过）',
     short: '已落地',
     color: 'var(--c-green)',
     bg: 'var(--c-green-bg)',
     border: 'var(--c-green-border)',
   },
   question: {
-    label: '待聊天拍板',
+    label: '待拍板（挂有未决问题）',
     short: '待拍板',
     color: 'var(--c-amber)',
     bg: 'var(--c-amber-bg)',
     border: 'var(--c-amber)',
   },
   waiting: {
-    label: '等待前置落地',
+    label: '等待前置功能落地',
     short: '等前置',
     color: 'var(--c-muted)',
     bg: 'var(--bg-subtle)',
@@ -33,67 +33,74 @@ export const STATE_META: Record<
     border: 'var(--c-indigo)',
   },
   building: {
-    label: '建造中（已改文件）',
-    short: '建造中',
+    label: '施工推进中',
+    short: '施工中',
     color: 'var(--c-sky)',
     bg: 'var(--c-sky-bg)',
     border: 'var(--c-sky)',
   },
   stale: {
-    label: '需重验（防改崩）',
+    label: '需重验（规则或上游已变）',
     short: '需重验',
     color: 'var(--c-orange)',
     bg: 'var(--c-orange-bg)',
     border: 'var(--c-orange)',
   },
   failed: {
-    label: '验证失败',
+    label: '验收未通过',
     short: '失败',
     color: 'var(--c-red)',
     bg: 'var(--c-red-bg)',
     border: 'var(--c-red)',
   },
+  later: {
+    label: '后续波次备忘（不阻塞当前提交）',
+    short: '后续备忘',
+    color: 'var(--c-sky)',
+    bg: 'var(--c-sky-bg)',
+    border: 'var(--border-strong)',
+  },
   cut: {
-    label: '延后不做',
-    short: '已延后',
+    label: '明确砍掉（不阻塞当前提交）',
+    short: '已砍掉',
     color: 'var(--c-muted)',
     bg: 'var(--bg-subtle)',
     border: 'var(--border)',
   },
 };
 
-export const TIER_META: Record<
-  ReqTier,
-  { name: string; short: string; desc: string; color: string; bg: string }
+export const PLAN_META: Record<
+  FeaturePlan,
+  { label: string; short: string; desc: string; color: string; bg: string }
 > = {
-  mvp: {
-    name: '第一刀：MVP 最小闭环',
-    short: 'MVP',
-    desc: '跑通核心业务闭环不可或缺的主干需求',
+  active: {
+    label: '本波必做 (active)',
+    short: 'active',
+    desc: '当前波次必须跑通可执行验收命令方可归档',
     color: 'var(--c-green)',
     bg: 'var(--c-green-bg)',
   },
-  v1: {
-    name: '第二刀：v1 完整体验与兜底',
-    short: 'v1',
-    desc: '并发防护、体验打磨与边界完备性保障',
+  later: {
+    label: '后续波次 (later)',
+    short: 'later',
+    desc: '留在模块树备忘，不阻塞本波 spec commit',
     color: 'var(--c-sky)',
     bg: 'var(--c-sky-bg)',
   },
-  v2: {
-    name: '第三刀：v2 增强扩展',
-    short: 'v2',
-    desc: '不阻塞主流程的后续增强能力',
-    color: 'var(--c-indigo)',
-    bg: 'var(--c-indigo-bg)',
-  },
   cut: {
-    name: '本期砍掉 / 延后备忘',
-    short: '延后',
-    desc: '在对话中决定暂不实现，保留记录但不阻塞推进与存档',
+    label: '明确砍掉 (cut)',
+    short: 'cut',
+    desc: '已决定砍掉不做，保留边界记录且不阻塞归档',
     color: 'var(--c-muted)',
     bg: 'var(--bg-subtle)',
   },
+};
+
+export const FORM_META: Record<CharterForm, { label: string; badge: string }> = {
+  '': { label: '未指定形态', badge: '未定形态' },
+  cli: { label: 'CLI 命令行工具', badge: 'CLI' },
+  web: { label: 'Web 浏览器应用', badge: 'WEB' },
+  desktop: { label: 'Desktop 桌面应用', badge: 'DESKTOP' },
 };
 
 const MODULE_PALETTE = [
@@ -107,18 +114,18 @@ const MODULE_PALETTE = [
   '#6366f1',
 ];
 
-export function getModuleColor(moduleName: string): string {
+export function getModuleColor(moduleId: string): string {
   let hash = 0;
-  for (let i = 0; i < moduleName.length; i++) {
-    hash = (hash * 31 + moduleName.charCodeAt(i)) | 0;
+  for (let i = 0; i < moduleId.length; i++) {
+    hash = (hash * 31 + moduleId.charCodeAt(i)) | 0;
   }
   return MODULE_PALETTE[Math.abs(hash) % MODULE_PALETTE.length];
 }
 
-export function collectAncestors(reqs: ReqItem[], targetId: string | null): Set<string> {
+export function collectAncestors(features: FeatureItem[], targetId: string | null): Set<string> {
   const out = new Set<string>();
   if (!targetId) return out;
-  const map = new Map(reqs.map((r) => [r.id, r]));
+  const map = new Map(features.map((f) => [f.id, f]));
   function walk(id: string) {
     const item = map.get(id);
     if (!item) return;
@@ -133,10 +140,10 @@ export function collectAncestors(reqs: ReqItem[], targetId: string | null): Set<
   return out;
 }
 
-export function collectDescendants(reqs: ReqItem[], targetId: string | null): Set<string> {
+export function collectDescendants(features: FeatureItem[], targetId: string | null): Set<string> {
   const out = new Set<string>();
   if (!targetId) return out;
-  const map = new Map(reqs.map((r) => [r.id, r]));
+  const map = new Map(features.map((f) => [f.id, f]));
   function walk(id: string) {
     const item = map.get(id);
     if (!item) return;
@@ -164,13 +171,18 @@ export function formatShortTime(iso: string | null | undefined): string {
   });
 }
 
-export function getReqOriginMeta(
-  req: ReqItem,
+export function getNodeOriginMeta(
+  node: Pick<FeatureItem | ModuleItem, 'added_commit_index'>,
   gitEnabled = true
 ): { text: string; isNew: boolean } | null {
   if (!gitEnabled) return null;
-  if (req.added_commit_index == null) {
+  if (node.added_commit_index == null) {
     return { text: '🆕 本轮新增', isNew: true };
   }
-  return { text: `#${req.added_commit_index} 加入`, isNew: false };
+  return { text: `#${node.added_commit_index} 加入`, isNew: false };
+}
+
+export function sidecarFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const f = window.sidecar?.fetch ? window.sidecar.fetch.bind(window.sidecar) : fetch;
+  return f(input, init);
 }

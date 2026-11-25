@@ -1,47 +1,23 @@
-# `spec` (v0.3) — SQLite 需求状态图谱与六视图实时工作台
+# spec 1.0 — 大道至简的 SQLite 产品图谱与三视图伴随工作台
 
-面向 `pi`、Claude Code、Cursor 等任意 Agent 框架的项目状态与需求演进工具。
+`spec 1.0` 将产品需求管理收敛为**脱水后的四大核心板块**（剥离易腐烂的手填源码物理路径 `--files` 与底层数据表 Schema），配合**静态原型草图内嵌预览**、**同命令验证去重**、**真分波归档**以及**跨项目子树导出与 Fork 复用**。
 
-## 六大工作台视图（`ui/viewRegistry.tsx` 插件架构）
+## 核心设计
 
-1. **推进看板（Kanban）**：5 阶段自动推导生命周期（`🟡 待拍板 → 🔒 等待前置 → 🎯 就绪可开工 → ⚡ 建造/重验中 → ✅ 已落地` + 可选 `✂️ 延后不做` + 模块泳道切换）
-2. **故事地图（Story Map）**：横轴业务阶段步骤（`--step`） × 纵轴版本切刀（`--tier mvp|v1|v2|cut`），自动预警切刀倒挂
-3. **依赖拓扑（DAG）**：Dagre 自动分层有向图（`LR / TB` 切换，点击高亮上下游牵连链）
-4. **耦合矩阵（Matrix）**：需求 × 源码文件/模块映射，自动标出多需求共用热点文件
-5. **业务状态图（Statechart）**：核心业务对象的状态流转图及每条迁移边挂载的需求卡片（`spec flow set`）
-6. **账本与底表（Ledger & DB）**：一页切换「💬 对话拍板决策账本（`Q1..Qn`）」与「🗄️ SQLite 5 张底表实时透视」
-
-右侧详情抽屉默认按需展开，支持一键收起归零释放画布宽度，测试通过日志默认折叠为单行摘要。
-
-## SQLite 5 张透明底表
-
-- `reqs`：`id, title, module, step, tier, rule, files_json, test_cmd, req_hash, created_at, updated_at`
-- `req_deps`：`req_id -> dep_id`（外键 `ON DELETE RESTRICT` + DAG 环检测）
-- `questions`：`id, ask, blocks_json, status, answer, created_at, resolved_at`
-- `verifications`：`req_id, req_hash, file_hashes_json, command, exit_code, passed, duration_ms, output_excerpt, verified_at`
-- `flows`：`id, entity, from_state, to_state, trigger_event, reqs_json, created_at, updated_at`
-
-## 常用命令
-
-```powershell
-# 初始化项目并安装 pi 技能 + AGENTS.md 引导
-spec init --pi
-
-# 维护需求节点与版本切刀
-spec req set R1 --module core --step "1.基础模型" --tier mvp --title "棋盘与方块" --rule "..." --files src/core/board.ts --test "npx vitest run tests/board.test.ts"
-spec req set R8 --tier cut
-
-# 维护核心业务状态流转与挂载需求
-spec flow set F1 --entity "游戏局" --from "下落操控中" --to "锁定与消行" --when "方块触底锁定" --reqs R3,R5
-
-# 登记与拍板问题
-spec q add Q1 --ask "旋转采用标准 SRS 踢墙表吗？" --blocks R2
-spec q resolve Q1 --answer "采用标准 SRS 踢墙表"
-
-# 验证与后台 Git 存档
-spec verify
-spec commit -m "完成核心闭环"
-
-# 启动实时六视图工作台
-spec ui --port 4310
-```
+1. **四大极简图谱板块**：
+   - **产品总纲（Charter）**：`goal`（一句话目标）、`form`（`cli | web | desktop` + 窗口/视觉基调说明）、`non_goals`（明确不做的红线）；未锁定时自动给出元约束告警。
+   - **功能模块树（Modules/Screens → Features）**：
+     - 一级节点支持 `module`（纯后台模块）与 `screen`（界面/窗口模块，支持 `layout` 空间分栏结构与 `.spec/prototypes/*.html` 原型草图内嵌预览）。
+     - 二级原子功能支持确定性规则 `rule`、前置依赖 `deps`（自动环检测）、波次计划 `plan`（`active` 本波必做 | `later` 留待后续波次 | `cut` 明确砍掉）与客观可执行验收命令 `verify_cmd`（`active` 必填）。
+   - **业务闭环（Flows，按需启用）**：按 `--scene` 记录状态变迁，自动执行两项元约束检查：① 非终态有入无出的死胡同/孤岛态告警；② 每条流转边至少绑定 1 个有效功能承接。
+   - **拍板决策（Questions）**：阻塞对应模块或功能的未决问题；未结清前硬拦截业务源码写入（`can_code = false`），随每次 `spec commit` 通过 Git Trailer 精确绑定。
+2. **验证去重与真分波归档**：
+   - `spec verify` 自动合并同一次运行中完全相同的 `verify_cmd`（只跑 1 次并共享结果）。
+   - `spec commit` 只需本波 `plan=active` 功能全绿且无未决问题即可存档；`later` 与 `cut` 留在树中备忘绝不阻塞当前波次。
+3. **跨项目子树导出与 Fork 复用**：
+   - `spec export [--module M1] -o xxx.spec-pack.json` 导出不含源码路径与历史验证记录的纯净契约包；
+   - `spec import` / `spec fork` 支持 `--prefix` ID 前缀重映射防撞及冲突拦截，问题模板自动重开供新项目一轮重拍板。
+4. **三核心视图伴随工作台**：
+   - `🗺️ 产品蓝图`：产品总纲 + `Module/Screen → Feature` 两层产品树 + 依赖拓扑图 + 波次徽章与 `active / later / cut` 筛选。
+   - `🖥️ 界面与状态`：`screen` 空间分栏说明与 `.spec/prototypes/*.html` 沙箱内嵌预览 + 业务状态流转图（含元约束闭环检查提示）。
+   - `📦 看板与账本`：常驻 4 列推进进度表 + 右侧可折叠「已落地」竖栏 + Git 波次存档与拍板决策绑定账本。
