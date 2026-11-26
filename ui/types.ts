@@ -14,6 +14,36 @@ export interface CharterInfo {
 
 export type ModuleKind = 'module' | 'screen';
 
+export interface ScreenVariantItem {
+  id: string;
+  label: string;
+  path: string;
+  exists: boolean;
+}
+
+export interface ScreenItem {
+  id: string;
+  title: string;
+  responsibility: string;
+  layout: string;
+  prototype: string;
+  prototype_exists: boolean;
+  figma_url: string;
+  variants: ScreenVariantItem[];
+  tokens_css_exists: boolean;
+  created_at: string;
+  updated_at: string;
+  feature_ids: string[];
+  active_count: number;
+  green_count: number;
+  later_count: number;
+  cut_count: number;
+  blocking_questions: string[];
+  added_commit_index: number | null;
+  added_commit_sha: string | null;
+  in_current_wave: boolean;
+}
+
 export interface ModuleItem {
   id: string;
   title: string;
@@ -22,6 +52,9 @@ export interface ModuleItem {
   layout: string;
   prototype: string;
   prototype_exists: boolean;
+  figma_url?: string;
+  variants?: ScreenVariantItem[];
+  tokens_css_exists?: boolean;
   created_at: string;
   updated_at: string;
   feature_ids: string[];
@@ -62,6 +95,7 @@ export interface FeatureItem {
   parent_id: string;
   parent_title: string;
   parent_kind: ModuleKind;
+  screen_ids?: string[];
   title: string;
   rule: string;
   deps: string[];
@@ -95,10 +129,19 @@ export interface QuestionItem {
   commit_index?: number | null;
 }
 
+export type FlowWarningKind =
+  | 'dead_end'
+  | 'island'
+  | 'unbacked_edge'
+  | 'later_only_edge'
+  | 'sink_trap_cycle'
+  | 'missing_stateful_flows';
+
 export interface FlowWarning {
-  kind: 'dead_end' | 'island' | 'unbacked_edge' | 'later_only_edge';
+  kind: FlowWarningKind;
   scene: string;
   state?: string;
+  states?: string[];
   flow_id?: string;
   message: string;
 }
@@ -145,6 +188,7 @@ export interface ProjectState {
   can_code: boolean;
   code_block_reason: string;
   can_commit: boolean;
+  tokens_css_exists?: boolean;
   charter: CharterInfo;
   charter_warnings: string[];
   flow_warnings: FlowWarning[];
@@ -168,6 +212,8 @@ export interface ProjectState {
   open_questions: QuestionItem[];
   questions: QuestionItem[];
   modules: ModuleItem[];
+  screens?: ScreenItem[];
+  rtm_triplets?: string[];
   features: FeatureItem[];
   all_features_count: number;
   flows: FlowItem[];
@@ -217,7 +263,7 @@ export interface ViewProps {
   onSelectFeature: (id: string | null) => void;
   focusScreenRequest?: FocusScreenRequest | null;
   onJumpToScreen?: (screenId: string) => void;
-  onJumpToBlueprint?: () => void;
+  onJumpToBoard?: () => void;
   theme?: 'light' | 'dark';
   waveFilter?: string;
   onWaveFilterChange?: (wave: string) => void;

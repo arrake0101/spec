@@ -56,12 +56,39 @@ export function hasSpecProject(dirPath) {
   }
 }
 
-function isEphemeralTempPath(dirPath) {
-  const norm = path.resolve(dirPath).toLowerCase().replace(/\\/g, '/');
-  const sysTmp = os.tmpdir().toLowerCase().replace(/\\/g, '/');
-  if (sysTmp && norm.startsWith(sysTmp)) return true;
-  if (/\/tmp\/spec-(v3|legacy|test)-/i.test(norm)) return true;
-  if (/^[a-z]:\/tmp\/spec-/i.test(norm)) return true;
+export function isEphemeralTempPath(dirPath) {
+  if (!dirPath) return true;
+  try {
+    const clean = normalizeFsPath(dirPath);
+    if (
+      fs.existsSync(path.join(clean, SPEC_DIR, '.ephemeral')) ||
+      fs.existsSync(path.join(clean, LEGACY_SPEC_DIR, '.ephemeral'))
+    ) {
+      return true;
+    }
+  } catch {
+    // ignore
+  }
+
+  const norm = path.resolve(dirPath).toLowerCase().replace(/\\/g, '/').replace(/\/+$/, '');
+  const sysTmpCandidates = [os.tmpdir(), process.env.TMP, process.env.TEMP]
+    .filter(Boolean)
+    .map((p) => path.resolve(p).toLowerCase().replace(/\\/g, '/').replace(/\/+$/, ''));
+
+  for (const sysTmp of sysTmpCandidates) {
+    if (sysTmp && (norm === sysTmp || norm.startsWith(`${sysTmp}/`))) {
+      return true;
+    }
+  }
+
+  if (
+    /\/tmp\/spec-(?:v3|test|cli-e2e|edge|snap|legacy|fork|src|dst|refs|bare|bench|flows|direct-verify|host-nonempty|multifile)(?:[-/]|$)/i.test(
+      norm
+    )
+  ) {
+    return true;
+  }
+
   return false;
 }
 
@@ -164,7 +191,7 @@ export function discoverSpecRepos(extraRoots = []) {
   if (reg.last_active_repo) addCandidate(reg.last_active_repo);
   for (const r of reg.recent_repos) addCandidate(r);
 
-  // Scan up to depth 2 under registered workspaces + extraRoots (e.g. demo/demo05)
+  // Scan up to depth 2 under registered workspaces + extraRoots
   const scanBases = dedupeRepoPaths([...extraRoots, ...reg.workspaces]);
   const skipDirs = new Set(['node_modules', '.git', 'dist', 'dist-ui', '.spec', '.specflow', '.pi', '.agents']);
 
@@ -178,7 +205,6 @@ export function discoverSpecRepos(extraRoots = []) {
     } catch {
       return;
     }
-    // Sort newest-named / reverse-alpha so demo05 comes before demo03 when scanning
     entries.sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true }));
     for (const ent of entries) {
       if (!ent.isDirectory() || skipDirs.has(ent.name) || ent.name.startsWith('.')) continue;
@@ -193,9 +219,18 @@ export function discoverSpecRepos(extraRoots = []) {
   return found;
 }
 
-export function resolveTargetRepo({ requestedRepo = '', conversationId = '', fallbackRoot = '' } = {}) {
+export function resolveTargetRepo({
+  requestedRepo = '',
+  conversationId = '',
+  fallbackRoot = '',
+  extraRoots = [],
+} = {}) {
   const cleanFallback = normalizeFsPath(fallbackRoot);
-  const available = discoverSpecRepos(cleanFallback ? [cleanFallback] : []);
+  const rootsToScan = dedupeRepoPaths([
+    ...(cleanFallback ? [cleanFallback] : []),
+    ...(Array.isArray(extraRoots) ? extraRoots : []),
+  ]);
+  const available = discoverSpecRepos(rootsToScan);
   const reg = readRegistry();
 
   function pickCanonical(candidate) {
@@ -216,6 +251,12 @@ export function resolveTargetRepo({ requestedRepo = '', conversationId = '', fal
 
   if (cleanFallback && hasSpecProject(cleanFallback)) {
     return pickCanonical(cleanFallback);
+  }
+
+  for (const extra of rootsToScan) {
+    if (extra && hasSpecProject(extra)) {
+      return pickCanonical(extra);
+    }
   }
 
   if (reg.last_active_repo && hasSpecProject(reg.last_active_repo)) {

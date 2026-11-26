@@ -86,64 +86,140 @@ export function formatSkillReferencesText(refs) {
 
 export const SKILL_MD = `---
 name: spec
-description: 当用户提出任何新项目、技术选型/UI 选型、新功能、需求修改或讨论方案时必须首先加载本技能。使用 spec 1.0 CLI 管理脱水后的四大块产品图谱（Charter 产品总纲、Modules/Screens -> Features 两层功能树、按需 Flows 业务闭环、Questions 拍板决策），内置默认技术栈与 UI 选型速查手册（references/），支持静态原型草图预览、同命令验证自动去重、active 真分波归档与子树跨项目导出 Fork。严禁绕过 spec CLI 直接写业务代码或直接手改 .spec/ 状态库。
+description: >-
+  使用 SQLite 产品图谱（spec 1.0 CLI）管理脱水四块 PRD（产品总纲 Charter、能力模块 Modules -> Features 与正交界面 Screens、按需业务闭环 Flows、拍板决策 Questions），内置默认技术栈与 UI 选型速查手册（references/），支持 spec apply 单轮原子批量建模、.spec/tokens.css 与多变体原型预览、spec ui-check 多视口校验、同命令验证去重、分波存档与子树 Fork，并在支持 Sidecar 的宿主打开看板优先三视图工作台。
+  当目录存在 .spec/、用户输入 /spec、要求打开 Spec 工作台、或明确要求做新项目技术选型/UI 底座选型与重构时加载本技能。
 ---
 
-# Spec 1.0 协同规程（极简四块图谱 + 技术/UI 选型参考 + 原型预览一轮拍板 + 验证去重分波存档）
+# Spec 1.0 协同规程（单轮原子建模 + 正交界面多变体预览 + 宿主自适应拍板 + 验证去重分波归档）
 
-本项目使用 **\`spec\` CLI (v1.0)** 管理产品边界与验收闭环。核心数据模型（Schema/表字段）和源码物理路径不在 PRD 中手填（彻底告别 \`--files\` 路径维护负担），交由代码层固化。
+本规程通过 **\`spec\` CLI (v1.0)** 管理产品边界、界面契约与验收闭环。底层数据库表结构（SQL DDL / ORM / JSON Schema）与源码文件路径清单**严禁写入产品图谱**（彻底移除 \`--files\` 维护负担），交由代码与迁移层固化。
 
-## 新项目开局：技术选型与 UI 底座参考（必读 References）
+## 仅查看右侧工作台时（Antigravity 宿主）
 
-在新项目立项、确定架构与工程测试工具链、新增前端/桌面界面或编写静态原型草图前，**必须先读取本技能内置的两份选型手册**（若当前项目未安装本地技能目录，可直接运行 \`spec skill ref\` 查看全文）：
+若用户只是想打开可视化工作台（如 \`/spec 打开面板\`）：
+1. 执行 \`spec status --dir "<目录>"\` 确认活跃仓库已绑定；
+2. 单独一行输出右侧看板胶囊即可（无需前台阻塞运行 \`spec ui\`）：
+
+\`\`\`markdown
+[Spec 工作台](sidecar://spec/spec_board/)
+\`\`\`
+
+---
+
+## 新项目开局与 UI 重构：必读选型参考（References）
+
+在新项目立项、确定技术栈与测试工具链、设计正交界面或编写原型草图前，**必须先读取本技能内置的两份选型手册**（若当前工作区未落地本地技能目录，直接运行 \`spec skill ref\` 查看全文）：
 
 | 参考手册 | 触发时机 | 决策分流与落地要求 |
 | :--- | :--- | :--- |
-| [references/tech-stack-guide.md](references/tech-stack-guide.md) | 新项目立项、确定技术栈 / 存储中间件 / 构建与测试工具链时 | 无分歧的常规技术栈按目标平台、规模与部署环境**自主匹配默认栈直接定案**（按规模从简、单语言优先闭环；涉及 \`tsrs\`、\`Wails v3\`、\`RustFS\`、\`Ego Lite\` 等前沿/平台敏感组件时先确认当前环境可用，不可用自动切兜底项），一句话说明依据写入 \`spec charter set --note\`，**不拿常规后端/工程工具链做无关选择题**。 |
-| [references/ui-stack-guide.md](references/ui-stack-guide.md) | 涉及 Web / 桌面正式界面（\`--form web\\|desktop\`、\`--kind screen\` 或 UI 重构）及编写 \`.spec/prototypes/*.html\` 原型草图时 | **正式界面底座须交人类拍板**：同一场景下有多套候选底座/增强组合（如效率台选 \`Coss UI\`、\`Coss UI + Kibo UI\` 还是 \`shadcn/ui + Kibo UI\`）时，**严禁跳过人类擅自敲定开写**，必须按「场景 → 推荐组合 → 一句话理由」记入 \`spec q add\` 请人类一轮拍板后再落定施工；仅 \`.spec/prototypes/*.html\` 静态预览草图可直接采用零构建 \`Preline UI + Tailwind CSS\`。 |
+| [references/tech-stack-guide.md](references/tech-stack-guide.md) | 新项目立项、确定前后端 / CLI / TUI / 桌面技术栈与测试工具链时 | **Tier-1 稳定默认栈**按目标平台与规模**自主定案**写入 \`charter.form_note\`，不拿常规后端或工具链做选择题；涉及 **Tier-2 可选加速件**（\`tsrs\`、\`Wails v3\`、\`RustFS\`、\`Ego Lite\`）必须先跑环境可用性预检，缺失即静默回退 Tier-1。 |
+| [references/ui-stack-guide.md](references/ui-stack-guide.md) | 涉及 Web / 桌面 / 原生 / TUI 界面（\`--form web\\|desktop\`、\`spec screen set\` 或 UI 重构）及编写 \`.spec/tokens.css\` 与原型草图时 | 遵循 **Mobbin 参考寻证 → Figma / \`.spec/tokens.css\` 令牌贯通 → 多变体草图 → 反 AI 塑料感禁令**；正式 UI 底座或布局变体存在多套偏好取舍时，按「场景 → 推荐组合 → 一句话理由」通过下方 **双层拍板适配器** 处理。 |
 
-## 四大核心板块
+---
 
-1. **产品总纲（Charter）**：记录 \`--goal\`（一句话目标）、\`--form <cli|web|desktop>\` 与 \`--note\`（选定技术栈/UI 底座 + 窗口/视觉基调说明）、\`--non-goals\`（明确不做的边界红线）。总纲未填齐时会给出「边界未锁定」提示。
-2. **两层功能模块树（Modules/Screens → Features）**：
-   - **一级节点（\`spec mod set\`）**：\`--kind module\`（纯后台模块）或 \`--kind screen\`（带界面的窗口/页面模块，支持 \`--layout\` 一句话空间分栏与 \`--prototype .spec/prototypes/*.html\` 静态草图预览）。
-   - **二级原子功能（\`spec feat set\`）**：归属 \`--parent <一级ID>\`，定义确定性业务规则 \`--rule\`（复杂计算/阈值附算例，简单交互不凑八股算例）、前置依赖 \`--deps\`、波次计划 \`--plan <active|later|cut>\` 及与所选技术栈匹配的客观可执行验收命令 \`--verify <命令>\`（\`active\` 节点必填）。
-3. **业务闭环（Flows，按需启用，无状态工具允许为空）**：按 \`--scene\` 录入状态变迁（\`--from\`、\`--to\`、\`--when\`、\`--features\`，终态可标 \`--terminal\`）。系统自动检查：① 非终态有入无出的死胡同/孤岛态；② 每条流转边是否至少有 1 个有效功能节点承接。
-4. **拍板决策（Questions）**：阻塞对应模块或功能的未决问题（\`spec q add\` / \`spec q resolve\`）。存在 \`open\` 问题或无 \`active\` 功能时硬拦截业务源码写入（\`can_code = false\`），但在拍板前允许编写 \`.spec/prototypes/*.html\` 供人类在工作台预览界面草图。
+## 核心建模与视觉连续性规范
 
-## 四步标准协同流
+1. **单轮原子批量建模（\`spec apply -f -\`）**：
+   - 创建或更新整波图谱时，优先使用 **1 条 \`spec apply -f -\` 命令**一次性原子写入 \`charter\`、\`modules\`、\`screens\`、\`features\`（内部自动按 \`deps\` 拓扑排序）、\`flows\` 与 \`questions\`，避免拆成 20 条零碎命令消耗回合。
+2. **首波 MVP 切片（\`active\` vs \`later\` / \`cut\`）**：
+   - 首波聚焦最小端到端闭环（\`plan: "active"\`，必填可执行 \`verify_cmd\`）；锦上添花的二期能力标为 \`plan: "later"\`，明确不做项写入 \`non_goals\` 或 \`plan: "cut"\`（\`later / cut\` 绝不阻塞本波 \`spec commit\`）。
+3. **能力模块与正交界面解耦（\`Modules\` × \`Screens\`）**：
+   - \`spec mod set <M-ID>\` 聚焦纯粹业务/技术能力模块，\`spec feat set <F-ID> --parent <M-ID>\` 挂载原子功能；
+   - 跨模块聚合的窗口或页面用 \`spec screen set <S-ID> --title "..." --layout "..." --features F1,F2 [--figma <url>] [--prototype .spec/prototypes/s1/]\` 正交关联（自动生成 \`Screen × Feature\` RTM 覆盖矩阵）。
+4. **Mobbin + Figma + \`.spec/tokens.css\` + 多变体原型**：
+   - 若接入 \`mobbin_mobbin\`，先搜 2~3 个真实上线产品界面锁定分栏密度；若提供 Figma 链接，提取变量写入 \`.spec/tokens.css\` 并绑定 \`--figma <url>\`（从零建 Figma 稿前先跑 \`whoami\` 核查配额，Starter 限额或无 Figma 环境立即回退本地原型）；
+   - 先写本地离线零 CDN 的 \`.spec/tokens.css\`，按需在 \`.spec/prototypes/<screen>/{a,b}.html\` 生成方案变体（门禁在 \`can_code=false\` 拍板前允许写 \`.spec/tokens.css\` 与 \`.spec/prototypes/**\`），严禁紫蓝渐变、毛玻璃滥用、Emoji 充当图标及假 KPI 仪表盘凑数。
+5. **有状态闭环检查（\`Flows\`）**：
+   - Web / Desktop 有状态应用（\`screen_count > 0\` 且 \`active >= 2\`）必须定义闭合 \`flows\`（消除非终态死胡同 \`dead_end\`、孤岛 \`island\`、无终态出口的死循环陷阱 \`sink_trap_cycle\` 及无功能承接边 \`unbacked_edge\`；确属纯静态无状态工具时在 \`--note\` 注明 \`stateless\`）。
 
-1. **初始化或查图，结合选型指南把四块草稿一次性落库**
-   - 新项目开局或引入新端/新界面时，**先读取 [references/tech-stack-guide.md](references/tech-stack-guide.md)**（涉及界面或原型草图时同步读取 **[references/ui-stack-guide.md](references/ui-stack-guide.md)**，或运行 \`spec skill ref\`）敲定默认技术栈与 UI 底座。
-   - 执行 \`spec status --json\`（未初始化则 \`spec init --agents\`）。
-   - 依次落库 \`spec charter set\`（在 \`--note\` 中用一句话写明选定技术栈/UI 底座与窗口基调）、一级模块/界面 \`spec mod set\`（含关键界面时先按 \`ui-stack-guide.md\` 用 \`Preline UI + Tailwind CSS\` 编写 \`.spec/prototypes/*.html\` 静态草图）、二级原子功能 \`spec feat set\`、按需状态闭环 \`spec flow set\`。
-2. **一次性汇总登记未决问题，请人类一轮拍板（严禁挤牙膏逐个问！）**
-   - 常规技术栈按 \`tech-stack-guide.md\` 直接定案，**严禁拿常规技术选型让用户做选择题**；仅将真正影响产品形态取舍、UI 方案偏好（按「场景 → 推荐组合 → 一句话理由」表述）或核心业务边界的 2~4 个分歧一次性通过 \`spec q add Q1 ...\` 落库，每题给出推荐项并在一轮内请人类拍板。
-3. **结清问题后按拓扑施工，自动去重跑通验证**
-   - 人类确认后立即批量 \`spec q resolve\`（延后项设 \`spec feat set <ID> --plan later\`，砍掉项设 \`--plan cut\`）。
-   - 按 \`next_ready\` 顺序编写源码与测试后运行 \`spec verify\`（同一次运行中完全相同的 \`--verify\` 命令自动合并只跑 1 次并共享结果）。
-4. **真分波归档（\`spec commit\`）**
-   - 只要本波全部 \`plan=active\` 功能跑绿且无未决问题即可执行 \`spec commit -m "<本波摘要>"\` 归档；\`later\` 与 \`cut\` 节点留在树中备忘，绝不阻塞当前波次提交。
+---
 
-## 常用命令速查
+## 双层宿主自适应拍板适配器（2-Tier Elicitation Adapter）
+
+遇到真正影响产品边界、正式 UI 底座组合或 A/B 界面变体的 2~4 个关键分歧时，按当前运行宿主自动分流（**严禁挤牙膏逐题追问**）：
+
+- **Tier A · 原生结构化问答宿主（如 Antigravity 具备 \`ask_question\` 工具）**：
+  1. 用 \`spec apply\` 或 \`spec q add\` 落库未决问题（此时 \`can_code: false\`，可同步写好 \`.spec/tokens.css\` 与 \`.spec/prototypes/**\` 供预览）；
+  2. 输出 \`[Spec 工作台](sidecar://spec/spec_board/)\` 胶囊，调用 \`ask_question\` 把全部 \`Q1..Qk\` 一次性发出（推荐项置顶加 \`(Recommended) \`）；
+  3. 收到用户答复后执行 \`spec q resolve <Q-ID> --answer "..."\` 解锁编码。
+- **Tier B · 纯终端 CLI / 自动化评测宿主（如 \`pi\`、\`claude\` 终端代理）**：
+  - **交互式人工终端**：落库 \`spec q add\` 后，在一轮文本中用紧凑编号列表给出 \`Q1..Qk\` 与推荐项，收到人工回复后批量 \`spec q resolve\`；
+  - **非交互自动化执行 / 无人值守评测（无人工输入通道）**：仍在图谱中通过 \`questions\` + \`resolve_questions\`（或 \`spec q add\` 后紧跟 \`spec q resolve\`）将关键架构/UI 取舍显式留痕，直接按推荐方案附一句话理由自主拍板结清，立即解锁 \`can_code: true\` 进入实现，绝不挂起等待。
+
+---
+
+## 四步闭环速查
 
 \`\`\`bash
-spec init --agents
-spec skill ref                                        # 查看内置技术栈与 UI 选型速查手册（亦支持 spec skill ref tech | ui）
-spec charter set --goal "轻量级 SSH 节点体检与凭据工作台" --form desktop --note "Go + Wails v3 + SQLite + Coss UI；1280x800 亮色双栏零横向溢出" --non-goals "不做多租户SaaS,不做移动端"
-spec mod set M1 --kind module --title "加密凭据库" --resp "负责 SSH 密码与私钥本地加密存取"
-spec mod set S1 --kind screen --title "主控工作台" --resp "商家文本提取复核与体检看板" --layout "左导航栏 + 中部主机卡片流 + 右侧体检抽屉" --prototype .spec/prototypes/workbench.html
-spec feat set F1 --parent M1 --title "AES-GCM 凭据入库" --rule "明文仅在确认保存时加密写入 SQLite 并清空内存" --plan active --verify "go test ./..."
-spec feat set F2 --parent S1 --title "商家文本正则提取与人工复核" --rule "识别非22端口(-p 42370)，提取后仅填表单不自动入库" --deps F1 --plan active --verify "wails3 build && go test ./..."
-spec feat set F3 --parent S1 --title "批量导出报表" --plan later
-spec flow set FL1 --scene "主机开荒闭环" --from "待提取" --to "待人工复核" --when "粘贴文本点击提取" --features F2
-spec flow set FL2 --scene "主机开荒闭环" --from "待人工复核" --to "已入库" --when "核对无误点击保存" --features F1,F2 --terminal
-spec q add Q1 --ask "工作台桌面方案？(A) 轻量桌面 → Go + Wails v3 + Coss UI：单机本地凭据体积小高密度（推荐） (B) 重工作台 → Electron + shadcn + Kibo UI：预留多窗口插件" --blocks S1
-spec q resolve Q1 --answer "A Go + Wails v3 + Coss UI"
-spec verify
-spec commit -m "完成凭据加密与工作台首波闭环"
-spec export --module S1 -o workbench.spec-pack.json
-spec import workbench.spec-pack.json --prefix WB
+# 1. 初始化状态库（仅初始化当前目录 .spec/ 与 Git；切勿在 --pi 环境混装无关目录）
+spec init
+spec skill ref                                        # 按需查看内置 tech / ui 选型手册
+
+# 2. 单轮原子落库整波图谱（含正交 Screen、闭合 Flow 与拍板记录）
+spec apply -f - <<'EOF'
+{
+  "charter": {
+    "goal": "轻量级多节点告警分诊与静默控制台",
+    "form": "web",
+    "form_note": "React 19 + TS + Vite + Tailwind v4 + Coss UI；三栏高密度零横向溢出",
+    "non_goals": ["不做多租户计费", "不做移动端原生App"]
+  },
+  "modules": [
+    { "id": "M_AUTH", "title": "值班鉴权模块", "resp": "角色校验与审计留痕" },
+    { "id": "M_ALERT", "title": "告警聚合模块", "resp": "指纹去重与静默规则执行" }
+  ],
+  "screens": [
+    {
+      "id": "S_TRIAGE",
+      "title": "告警分诊主控台",
+      "layout": "顶部紧凑筛选条 + 中部分诊队列 + 右侧详情抽屉",
+      "prototype": ".spec/prototypes/triage/",
+      "features": ["F1", "F2"]
+    }
+  ],
+  "features": [
+    {
+      "id": "F1",
+      "parent": "M_AUTH",
+      "title": "值班长静默权限校验",
+      "rule": "仅值班长可执行全局静默并写入操作审计",
+      "plan": "active",
+      "verify": "npm test"
+    },
+    {
+      "id": "F2",
+      "parent": "M_ALERT",
+      "title": "重复告警指纹收敛与一键静默",
+      "rule": "5分钟内同指纹合并计数，支持静默 1h/4h",
+      "deps": ["F1"],
+      "plan": "active",
+      "verify": "npm run build && npm test"
+    },
+    {
+      "id": "F3",
+      "parent": "M_ALERT",
+      "title": "历史月度周报导出",
+      "plan": "later"
+    }
+  ],
+  "flows": [
+    { "id": "FL1", "scene": "告警处置", "from": "待分诊", "to": "已静默", "when": "校验通过并设置静默时长", "features": ["F1", "F2"], "terminal": true }
+  ],
+  "questions": [
+    { "id": "Q1", "ask": "工作台 UI 底座：高密度分诊台 -> Coss UI：紧凑克制信噪比高（推荐）", "blocks": ["S_TRIAGE"] }
+  ]
+}
+EOF
+
+# 3. 拍板结清 -> 编写代码 -> 多视口 UI 自检 + 自动去重验收
+spec q resolve Q1 --answer "采用 Coss UI + .spec/tokens.css"
+spec ui-check --entry .spec/prototypes/triage/a.html  # 校验 1280x800,720x800,390x844 零横向溢出与对比度
+spec verify                                           # 相同 verify 命令自动合并只跑 1 次
+
+# 4. 本波 active 全绿后真分波归档（later/cut 不阻塞提交）与按界面/模块导出复用
+spec commit -m "完成告警分诊主控台首波闭环"
+spec export --screen S_TRIAGE -o triage.spec-pack.json
 \`\`\`
 `;
 
@@ -165,11 +241,11 @@ function buildAgentsBlock(skillRelPath) {
   return `${AGENTS_BLOCK_START}
 ## Spec 1.0 产品图谱协同规约（必读）
 
-本项目通过 \`spec\` CLI (v1.0) 管理产品总纲（Charter）、两层功能模块树（Modules/Screens → Features）、按需业务状态闭环（Flows）、拍板决策（Questions）与 Git 波次存档。
+本项目通过 \`spec\` CLI (v1.0) 管理产品总纲（Charter）、能力模块与正交界面（Modules / Screens → Features）、按需业务状态闭环（Flows）、拍板决策（Questions）与 Git 波次存档。
 
-1. **首轮必读技能与选型指南**：收到任何新项目、新功能、需求讨论、UI 重构或代码修改请求时，**必须先读取 [\`${normSkillRel}\`](${normSkillRel})** 并执行 \`spec status --json\`；**新项目开局做技术选型与 UI 底座设计时**，必须一并读取 [\`${techRefRel}\`](${techRefRel}) 与 [\`${uiRefRel}\`](${uiRefRel})（亦可运行 \`spec skill ref\`）——无分歧的常规后端/工程默认栈直接定案写入总纲 \`--note\`，而存在多套候选偏好的正式 UI 底座组合必须按「场景 → 推荐组合 → 一句话理由」记入 \`spec q add\` 请人类拍板确认后再动工。
-2. **极简四块先落图、后写码**：严禁绕过 \`spec\` 直接编写业务源码或手改 \`.spec/state.db\`。先用 \`spec charter set\`、\`spec mod set\`、\`spec feat set\`（无需手填 \`--files\`）与按需 \`spec flow set\` 落库图谱；涉及界面时可先按 UI 指南在 \`.spec/prototypes/*.html\` 生成静态原型草图供工作台预览。
-3. **一轮拍板与分波归档**：把关键分歧一次性通过 \`spec q add\` 汇总请人类一轮拍板；结清（\`spec q resolve\`）后施工并执行 \`spec verify\`（同命令自动合并去重），所有 \`active\` 功能跑绿后执行 \`spec commit -m "..."\` 存档（\`later\` / \`cut\` 节点不阻塞当前波次提交）。
+1. **首轮必读技能与选型指南**：在本项目中处理新功能、架构/UI 选型或需求变更时，**先读取 [\`${normSkillRel}\`](${normSkillRel})** 并执行 \`spec status --json\`；涉及技术选型与界面设计时一并读取 [\`${techRefRel}\`](${techRefRel}) 与 [\`${uiRefRel}\`](${uiRefRel})（或运行 \`spec skill ref\`）——Tier-1 默认技术栈直接定案写入总纲 \`--note\`（Tier-2 加速件须先预检可用性），正式 UI 底座/变体取舍按技能中的双层拍板适配器处理。
+2. **单轮原子落图与令牌贯通**：严禁手改 \`.spec/state.db\` 或在图谱中堆砌 SQL DDL / ORM / 代码路径。优先用 \`spec apply -f -\` 单轮原子录入整波图谱（首波聚焦 \`active\` 闭环，次要项标 \`later\`）；含界面时先写本地 \`.spec/tokens.css\` 与 \`.spec/prototypes/\` 原型并通过 \`spec screen set\` 正交关联。
+3. **多视口自检、去重验证与分波归档**：结清未决问题后编写业务代码，执行 \`spec ui-check\`（多视口零溢出）与 \`spec verify\`（同命令自动合并去重），全部 \`active\` 功能跑绿后执行 \`spec commit -m "..."\` 存档。
 ${AGENTS_BLOCK_END}`;
 }
 

@@ -8,6 +8,7 @@ export const LEGACY_SPEC_DIR = '.specflow';
 export const DB_FILENAME = 'state.db';
 export const SNAPSHOT_FILENAME = 'snapshot.json';
 export const PROTOTYPES_SUBDIR = 'prototypes';
+export const TOKENS_CSS_FILENAME = 'tokens.css';
 
 export const SCHEMA_SQL = `
 PRAGMA foreign_keys = ON;
@@ -32,6 +33,17 @@ CREATE TABLE IF NOT EXISTS modules (
   updated_at     TEXT NOT NULL
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS screens (
+  id             TEXT PRIMARY KEY,
+  title          TEXT NOT NULL,
+  responsibility TEXT NOT NULL DEFAULT '',
+  layout         TEXT NOT NULL DEFAULT '',
+  prototype      TEXT NOT NULL DEFAULT '',
+  figma_url      TEXT NOT NULL DEFAULT '',
+  created_at     TEXT NOT NULL,
+  updated_at     TEXT NOT NULL
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS features (
   id         TEXT PRIMARY KEY,
   parent_id  TEXT NOT NULL REFERENCES modules(id) ON DELETE RESTRICT,
@@ -49,6 +61,12 @@ CREATE TABLE IF NOT EXISTS feature_deps (
   dep_id  TEXT NOT NULL REFERENCES features(id) ON DELETE RESTRICT,
   PRIMARY KEY (feat_id, dep_id),
   CHECK (feat_id != dep_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS screen_features (
+  screen_id TEXT NOT NULL REFERENCES screens(id) ON DELETE CASCADE,
+  feat_id   TEXT NOT NULL REFERENCES features(id) ON DELETE CASCADE,
+  PRIMARY KEY (screen_id, feat_id)
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS questions (
@@ -158,6 +176,11 @@ export function getPrototypesDir(repoRoot) {
   return path.join(repoRoot, dirName, PROTOTYPES_SUBDIR);
 }
 
+export function getTokensCssPath(repoRoot) {
+  const dirName = resolveSpecDirName(repoRoot);
+  return path.join(repoRoot, dirName, TOKENS_CSS_FILENAME);
+}
+
 export function findRepoRoot(startDir = process.cwd()) {
   let dir = path.resolve(startDir);
   while (true) {
@@ -183,14 +206,50 @@ function ensureColumn(db, tableName, colName, colDef) {
   return false;
 }
 
+function syncLegacyModuleScreensToScreensTable(db) {
+  if (!hasTable(db, 'modules') || !hasTable(db, 'screens') || !hasTable(db, 'screen_features')) {
+    return;
+  }
+  const modScreens = db
+    .prepare("SELECT * FROM modules WHERE kind = 'screen' ORDER BY created_at ASC, id ASC")
+    .all();
+  if (modScreens.length > 0) {
+    const insScreen = db.prepare(
+      `INSERT OR IGNORE INTO screens (id, title, responsibility, layout, prototype, figma_url, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, '', ?, ?)`
+    );
+    for (const m of modScreens) {
+      insScreen.run(
+        m.id,
+        m.title,
+        m.responsibility || '',
+        m.layout || '',
+        m.prototype || '',
+        m.created_at,
+        m.updated_at
+      );
+    }
+  }
+  if (hasTable(db, 'features')) {
+    db.exec(`
+      INSERT OR IGNORE INTO screen_features (screen_id, feat_id)
+      SELECT f.parent_id, f.id
+      FROM features f
+      INNER JOIN screens s ON s.id = f.parent_id;
+    `);
+  }
+}
+
 export function migrateSchemaIfNeeded(db) {
   const hasLegacyReqs = hasTable(db, 'reqs');
   const hasNewFeatures = hasTable(db, 'features');
 
   if (!hasLegacyReqs && hasNewFeatures) {
-    // Already v1.0 schema; ensure any newer incremental columns exist
+    // Already v1.0+ schema; ensure newer orthogonal tables & incremental columns exist
     db.exec(SCHEMA_SQL);
     ensureColumn(db, 'flows', 'is_terminal', 'INTEGER NOT NULL DEFAULT 0');
+    ensureColumn(db, 'screens', 'figma_url', "TEXT NOT NULL DEFAULT ''");
+    syncLegacyModuleScreensToScreensTable(db);
     return;
   }
 
@@ -400,37 +459,89 @@ export function populateDbFromSnapshotObject(db, raw) {
       );
     }
 
-    if (Array.isArray(raw.modules) || Array.isArray(raw.features)) {
-      // v1.0 (schema_version >= 4) snapshot
+    const featIdsSet = new Set();
+
+    if (Array.isArray(raw.modules) || Array.isArray(raw.features) || Array.isArray(raw.screens)) {
+      // v1.0+ (schema_version >= 4) snapshot
       const modIdsSet = new Set();
       for (const m of raw.modules || []) {
         if (!m || !m.id) continue;
         modIdsSet.add(m.id);
+        const kind = m.kind === 'screen' ? 'screen' : 'module';
         db.prepare(
           `INSERT OR REPLACE INTO modules (id, title, kind, responsibility, layout, prototype, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
         ).run(
           m.id,
           m.title || m.id,
-          m.kind === 'screen' ? 'screen' : 'module',
+          kind,
           m.responsibility || '',
           m.layout || '',
           m.prototype || '',
           m.created_at || now,
           m.updated_at || now
         );
+        if (kind === 'screen') {
+          db.prepare(
+            `INSERT OR REPLACE INTO screens (id, title, responsibility, layout, prototype, figma_url, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(
+            m.id,
+            m.title || m.id,
+            m.responsibility || '',
+            m.layout || '',
+            m.prototype || '',
+            String(m.figma_url || ''),
+            m.created_at || now,
+            m.updated_at || now
+          );
+        }
       }
 
-      const featIdsSet = new Set();
+      const rawScreensById = new Map();
+      for (const s of raw.screens || []) {
+        if (!s || !s.id) continue;
+        rawScreensById.set(s.id, s);
+        db.prepare(
+          `INSERT OR REPLACE INTO screens (id, title, responsibility, layout, prototype, figma_url, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          s.id,
+          s.title || s.id,
+          s.responsibility || '',
+          s.layout || '',
+          s.prototype || '',
+          String(s.figma_url || ''),
+          s.created_at || now,
+          s.updated_at || now
+        );
+      }
+
       for (const f of raw.features || []) {
         if (!f || !f.id) continue;
         const parentId = f.parent_id || 'core';
         if (!modIdsSet.has(parentId)) {
           modIdsSet.add(parentId);
-          db.prepare(
-            `INSERT OR IGNORE INTO modules (id, title, kind, responsibility, layout, prototype, created_at, updated_at)
-             VALUES (?, ?, 'module', ?, '', '', ?, ?)`
-          ).run(parentId, parentId, `${parentId} 模块`, f.created_at || now, f.updated_at || now);
+          const matchingScreen = rawScreensById.get(parentId);
+          if (matchingScreen) {
+            db.prepare(
+              `INSERT OR IGNORE INTO modules (id, title, kind, responsibility, layout, prototype, created_at, updated_at)
+               VALUES (?, ?, 'screen', ?, ?, ?, ?, ?)`
+            ).run(
+              parentId,
+              matchingScreen.title || parentId,
+              matchingScreen.responsibility || '',
+              matchingScreen.layout || '',
+              matchingScreen.prototype || '',
+              matchingScreen.created_at || f.created_at || now,
+              matchingScreen.updated_at || f.updated_at || now
+            );
+          } else {
+            db.prepare(
+              `INSERT OR IGNORE INTO modules (id, title, kind, responsibility, layout, prototype, created_at, updated_at)
+               VALUES (?, ?, 'module', ?, '', '', ?, ?)`
+            ).run(parentId, parentId, `${parentId} 模块`, f.created_at || now, f.updated_at || now);
+          }
         }
         const deps = Array.isArray(f.deps) ? f.deps : [];
         const featHash =
@@ -470,6 +581,28 @@ export function populateDbFromSnapshotObject(db, raw) {
           }
         }
       }
+
+      // Populate screen_features from both explicit screens[].features and parent_id === screen_id
+      const insScreenFeat = db.prepare(
+        'INSERT OR IGNORE INTO screen_features (screen_id, feat_id) VALUES (?, ?)'
+      );
+      for (const s of raw.screens || []) {
+        if (!s || !s.id) continue;
+        for (const fid of Array.isArray(s.features) ? s.features : []) {
+          if (featIdsSet.has(fid)) {
+            insScreenFeat.run(s.id, fid);
+          }
+        }
+      }
+      for (const m of raw.modules || []) {
+        if (!m || !m.id || m.kind !== 'screen') continue;
+        for (const fid of Array.isArray(m.features) ? m.features : []) {
+          if (featIdsSet.has(fid)) {
+            insScreenFeat.run(m.id, fid);
+          }
+        }
+      }
+      syncLegacyModuleScreensToScreensTable(db);
     } else if (Array.isArray(raw.reqs)) {
       // Legacy snapshot_version <= 3 fallback
       const reqIdsSet = new Set(raw.reqs.map((r) => r.id));
@@ -634,7 +767,7 @@ export function withDb(repoRoot, fn, { readonly = false } = {}) {
     throw new Error('未找到 .spec/state.db，请先在项目根目录运行：spec init');
   }
 
-  // Write path: hydrate from snapshot if needed and ensure schema is migrated to v1.0
+  // Write path: hydrate from snapshot if needed and ensure schema is migrated to v1.0+
   hydrateFromSnapshotIfMissingDb(repoRoot);
   if (!fs.existsSync(dbPath)) {
     throw new Error('未找到 .spec/state.db，请先在项目根目录运行：spec init');
@@ -674,8 +807,10 @@ export function inspectDatabaseTables(repoRoot) {
       const preferredOrder = [
         'charter',
         'modules',
+        'screens',
         'features',
         'feature_deps',
+        'screen_features',
         'flows',
         'questions',
         'verifications',

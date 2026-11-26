@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ExternalLink,
   GitCommitHorizontal,
   Lock,
   Monitor,
@@ -35,9 +36,11 @@ import {
 import type { FeatureItem, ProjectState } from '../types';
 import {
   formatShortTime,
+  getFeatureScreenIds,
   getModuleColor,
   getNodeOriginMeta,
   PLAN_META,
+  resolveProjectScreens,
   STATE_META,
 } from '../utils';
 
@@ -66,7 +69,16 @@ function FeatureDetailBody({
   const planMeta = PLAN_META[feature.plan];
   const modColor = getModuleColor(feature.parent_id);
   const origin = getNodeOriginMeta(feature, Boolean(project.git?.enabled));
-  const byId = new Map(project.features.map((f) => [f.id, f]));
+  const byId = useMemo(
+    () => new Map(project.features.map((f) => [f.id, f])),
+    [project.features]
+  );
+  const screens = useMemo(() => resolveProjectScreens(project), [project]);
+  const linkedScreens = useMemo(() => {
+    const ids = new Set(getFeatureScreenIds(feature, screens));
+    return screens.filter((s) => ids.has(s.id));
+  }, [feature, screens]);
+
   const parentMod = project.modules.find((m) => m.id === feature.parent_id) || null;
   const relatedFlows = project.flows.filter((fl) => fl.features.includes(feature.id));
   const blockingQs = project.open_questions.filter((q) =>
@@ -75,7 +87,9 @@ function FeatureDetailBody({
   const resolvedRelatedQs = project.questions.filter(
     (q) =>
       q.status === 'resolved' &&
-      (q.blocks.includes(feature.id) || q.blocks.includes(feature.parent_id))
+      (q.blocks.includes(feature.id) ||
+        q.blocks.includes(feature.parent_id) ||
+        linkedScreens.some((s) => q.blocks.includes(s.id)))
   );
 
   const [showLog, setShowLog] = useState<boolean>(() =>
@@ -87,71 +101,24 @@ function FeatureDetailBody({
   }, [feature.id, feature.last_verify]);
 
   return (
-    <div className="flex flex-col gap-3.5 text-xs">
-      {/* Meta Badges & Parent Info */}
-      <div className="flex flex-col gap-2">
+    <div className="flex min-w-0 flex-col gap-3.5 text-xs">
+      {/* Document Header */}
+      <div className="flex min-w-0 flex-col gap-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge className="font-mono font-semibold" size="sm" variant="outline">
             {feature.id}
           </Badge>
-          <Badge size="sm" variant="secondary" title={`归属一级${feature.parent_kind === 'screen' ? '界面' : '模块'}`}>
-            <span
-              className="size-1.5 shrink-0 rounded-full"
-              style={{ backgroundColor: modColor }}
-            />
-            {feature.parent_kind === 'screen' ? (
-              <Monitor className="size-3" />
-            ) : (
-              <Package className="size-3" />
-            )}
-            <span className="max-w-44 truncate">
-              {feature.parent_id} · {feature.parent_title}
-            </span>
+          <Badge size="sm" variant={st.badgeVariant}>
+            {st.label}
           </Badge>
           <Badge className="font-mono" size="sm" variant={planMeta.badgeVariant}>
             {planMeta.short}
           </Badge>
-          <Badge size="sm" variant={st.badgeVariant}>
-            {st.label}
-          </Badge>
-          <Badge className="font-mono" size="sm" variant="outline">
-            拓扑层级 {feature.wave + 1}
-          </Badge>
-          {origin && (
-            <Badge
-              className="font-mono"
-              size="sm"
-              variant={origin.isNew ? 'info' : 'secondary'}
-            >
-              <GitCommitHorizontal className="size-3" />
-              {origin.text}
-              {feature.added_commit_sha ? ` (${feature.added_commit_sha})` : ''}
-            </Badge>
-          )}
         </div>
 
-        <h3 className="font-semibold text-foreground text-sm leading-snug">
+        <h3 className="break-words font-semibold text-foreground text-sm leading-snug">
           {feature.title}
         </h3>
-
-        {parentMod?.responsibility && (
-          <p className="text-muted-foreground leading-relaxed">
-            模块职责：{parentMod.responsibility}
-          </p>
-        )}
-
-        {parentMod?.kind === 'screen' && onJumpToScreen && (
-          <div>
-            <Button
-              onClick={() => onJumpToScreen(parentMod.id)}
-              size="xs"
-              variant="outline"
-            >
-              <Monitor className="size-3.5" />
-              查看所属界面布局与原型草图
-            </Button>
-          </div>
-        )}
       </div>
 
       {/* Alerts: Blocking Questions / Waiting / Stale */}
@@ -161,7 +128,7 @@ function FeatureDetailBody({
           <AlertTitle>挂有未决拍板问题 ({blockingQs.length})</AlertTitle>
           <AlertDescription className="gap-1.5 text-xs">
             {blockingQs.map((q) => (
-              <div key={q.id}>
+              <div className="break-words" key={q.id}>
                 <span className="font-mono font-semibold">[{q.id}]</span> {q.ask}
               </div>
             ))}
@@ -183,157 +150,241 @@ function FeatureDetailBody({
         <Alert className="py-2.5 text-xs" variant="warning">
           <AlertTriangle />
           <AlertTitle>需重跑验收</AlertTitle>
-          <AlertDescription className="text-xs">{feature.stale_reason}</AlertDescription>
+          <AlertDescription className="break-words text-xs">
+            {feature.stale_reason}
+          </AlertDescription>
         </Alert>
       )}
 
-      <Separator />
-
-      {/* 1. Deterministic Business Rule */}
+      {/* 1. Deterministic Business Rule Prose Box */}
       <section className="flex flex-col gap-1.5">
         <div className="font-semibold text-muted-foreground text-xs">
-          1. 确定性业务规则
+          确定性业务规则 · Rule
         </div>
-        <div className="rounded-lg border bg-muted/40 p-2.5 text-foreground text-xs leading-relaxed whitespace-pre-wrap">
+        <div className="rounded-lg border bg-muted/40 p-2.5 text-foreground text-xs leading-relaxed whitespace-pre-wrap break-words">
           {feature.rule || '（未填写业务规则描述）'}
         </div>
       </section>
 
-      {/* 2. Upstream & Downstream Dependencies */}
+      <Separator />
+
+      {/* 2. Plane-Style Structured Properties Key-Value List */}
       <section className="flex flex-col gap-2">
         <div className="font-semibold text-muted-foreground text-xs">
-          2. 上下游功能依赖（点击切换查看）
+          结构化属性 · Properties
         </div>
 
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-1.5">
-            <Badge size="sm" variant="info">
-              前置依赖 ({feature.deps.length})
-            </Badge>
-            {feature.deps.length === 0 && (
-              <span className="text-muted-foreground">无（独立起点功能）</span>
-            )}
+        <dl className="m-0 flex flex-col divide-y rounded-lg border bg-card">
+          {/* Capability Module */}
+          <div className="grid grid-cols-[88px_1fr] items-start gap-2 px-2.5 py-2">
+            <dt className="text-muted-foreground">能力模块</dt>
+            <dd className="m-0 flex min-w-0 flex-col gap-0.5">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="size-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: modColor }}
+                />
+                {feature.parent_kind === 'screen' ? (
+                  <Monitor className="size-3 shrink-0 text-info" />
+                ) : (
+                  <Package className="size-3 shrink-0 text-muted-foreground" />
+                )}
+                <span className="truncate font-mono font-semibold text-foreground">
+                  {feature.parent_id}
+                </span>
+                <span className="truncate text-foreground">{feature.parent_title}</span>
+              </div>
+              {parentMod?.responsibility && (
+                <span className="break-words text-[11px] text-muted-foreground">
+                  {parentMod.responsibility}
+                </span>
+              )}
+            </dd>
           </div>
-          {feature.deps.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {feature.deps.map((d) => {
-                const depFeat = byId.get(d);
-                return (
-                  <Button
-                    className="max-w-full font-mono"
-                    key={d}
-                    onClick={() => onSelectFeature(d)}
-                    size="xs"
-                    variant="outline"
-                  >
-                    <span className="truncate">
-                      {d}
-                      {depFeat ? ` · ${depFeat.title}` : ''}
-                    </span>
-                  </Button>
-                );
-              })}
-            </div>
-          )}
-        </div>
 
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-1.5">
-            <Badge size="sm" variant="warning">
-              下游依赖方 ({feature.dependents.length})
-            </Badge>
-            {feature.dependents.length === 0 && (
-              <span className="text-muted-foreground">无（叶子末端功能）</span>
-            )}
+          {/* Linked Orthogonal Screens */}
+          <div className="grid grid-cols-[88px_1fr] items-start gap-2 px-2.5 py-2">
+            <dt className="text-muted-foreground">关联界面</dt>
+            <dd className="m-0 flex min-w-0 flex-col gap-1.5">
+              {linkedScreens.length === 0 ? (
+                <span className="text-muted-foreground">无（纯后台能力）</span>
+              ) : (
+                linkedScreens.map((scr) => (
+                  <div
+                    className="flex min-w-0 flex-wrap items-center justify-between gap-1.5 rounded border bg-muted/25 px-2 py-1"
+                    key={scr.id}
+                  >
+                    <div className="flex min-w-0 items-center gap-1">
+                      <Monitor className="size-3 shrink-0 text-info" />
+                      <span className="font-mono font-semibold text-foreground">
+                        {scr.id}
+                      </span>
+                      <span className="truncate text-foreground">{scr.title}</span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {scr.figma_url && (
+                        <Button
+                          render={
+                            <a
+                              href={scr.figma_url}
+                              rel="noopener noreferrer"
+                              target="_blank"
+                            />
+                          }
+                          size="xs"
+                          variant="ghost"
+                        >
+                          <ExternalLink className="size-3" />
+                          Figma ↗
+                        </Button>
+                      )}
+                      {onJumpToScreen && (
+                        <Button
+                          onClick={() => onJumpToScreen(scr.id)}
+                          size="xs"
+                          variant="outline"
+                        >
+                          预览
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </dd>
           </div>
-          {feature.dependents.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {feature.dependents.map((d) => {
-                const downFeat = byId.get(d);
-                return (
-                  <Button
-                    className="max-w-full font-mono"
-                    key={d}
-                    onClick={() => onSelectFeature(d)}
-                    size="xs"
-                    variant="outline"
-                  >
-                    <span className="truncate">
-                      {d}
-                      {downFeat ? ` · ${downFeat.title}` : ''}
-                    </span>
-                  </Button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </section>
 
-      {/* 3. Backed Domain Flows */}
-      {relatedFlows.length > 0 && (
-        <>
-          <Separator />
-          <section className="flex flex-col gap-1.5">
-            <div className="font-semibold text-muted-foreground text-xs">
-              3. 承接的业务状态流转 ({relatedFlows.length})
-            </div>
-            <div className="flex flex-col gap-1.5 rounded-lg border bg-muted/30 p-2.5">
-              {relatedFlows.map((fl) => (
-                <div className="flex flex-wrap items-center gap-1.5" key={fl.id}>
-                  <Workflow className="size-3.5 shrink-0 text-info" />
-                  <Badge className="font-mono" size="sm" variant="outline">
-                    {fl.id}
-                  </Badge>
-                  <Badge size="sm" variant="secondary">
-                    {fl.scene || '主流程'}
-                  </Badge>
-                  <span className="font-mono text-foreground">
-                    {fl.from_state} → {fl.to_state}
-                  </span>
-                  {fl.trigger_event && (
-                    <span className="text-muted-foreground">（{fl.trigger_event}）</span>
-                  )}
-                </div>
-              ))}
-            </div>
-          </section>
-        </>
-      )}
+          {/* Wave & Plan */}
+          <div className="grid grid-cols-[88px_1fr] items-start gap-2 px-2.5 py-2">
+            <dt className="text-muted-foreground">波次计划</dt>
+            <dd className="m-0 flex flex-wrap items-center gap-1.5">
+              <Badge className="font-mono" size="sm" variant={planMeta.badgeVariant}>
+                {planMeta.label}
+              </Badge>
+              <Badge className="font-mono" size="sm" variant="outline">
+                层级 {feature.wave + 1}
+              </Badge>
+              {origin && (
+                <Badge
+                  className="font-mono"
+                  size="sm"
+                  variant={origin.isNew ? 'info' : 'secondary'}
+                >
+                  <GitCommitHorizontal className="size-3" />
+                  {origin.text}
+                  {feature.added_commit_sha ? ` (${feature.added_commit_sha})` : ''}
+                </Badge>
+              )}
+            </dd>
+          </div>
 
-      {/* Resolved Decision Provenance (if any) */}
-      {resolvedRelatedQs.length > 0 && (
-        <>
-          <Separator />
-          <section className="flex flex-col gap-1.5">
-            <div className="font-semibold text-muted-foreground text-xs">
-              关联已拍板决策 ({resolvedRelatedQs.length})
-            </div>
-            <div className="flex flex-col gap-1.5 rounded-lg border bg-muted/30 p-2.5">
-              {resolvedRelatedQs.map((q) => (
-                <div className="flex flex-col gap-0.5" key={q.id}>
-                  <div className="flex items-center gap-1.5">
-                    <Badge className="font-mono" size="sm" variant="success">
-                      {q.id}
+          {/* Upstream Dependencies */}
+          <div className="grid grid-cols-[88px_1fr] items-start gap-2 px-2.5 py-2">
+            <dt className="text-muted-foreground">前置依赖</dt>
+            <dd className="m-0 flex min-w-0 flex-wrap gap-1">
+              {feature.deps.length === 0 ? (
+                <span className="text-muted-foreground">无（起点能力）</span>
+              ) : (
+                feature.deps.map((d) => {
+                  const depFeat = byId.get(d);
+                  return (
+                    <Button
+                      className="max-w-full font-mono"
+                      key={d}
+                      onClick={() => onSelectFeature(d)}
+                      size="xs"
+                      variant="outline"
+                    >
+                      <span className="truncate">
+                        {d}
+                        {depFeat ? ` · ${depFeat.title}` : ''}
+                      </span>
+                    </Button>
+                  );
+                })
+              )}
+            </dd>
+          </div>
+
+          {/* Downstream Dependents */}
+          <div className="grid grid-cols-[88px_1fr] items-start gap-2 px-2.5 py-2">
+            <dt className="text-muted-foreground">下游依赖方</dt>
+            <dd className="m-0 flex min-w-0 flex-wrap gap-1">
+              {feature.dependents.length === 0 ? (
+                <span className="text-muted-foreground">无（末端能力）</span>
+              ) : (
+                feature.dependents.map((d) => {
+                  const downFeat = byId.get(d);
+                  return (
+                    <Button
+                      className="max-w-full font-mono"
+                      key={d}
+                      onClick={() => onSelectFeature(d)}
+                      size="xs"
+                      variant="outline"
+                    >
+                      <span className="truncate">
+                        {d}
+                        {downFeat ? ` · ${downFeat.title}` : ''}
+                      </span>
+                    </Button>
+                  );
+                })
+              )}
+            </dd>
+          </div>
+
+          {/* Backed Domain Flows */}
+          {relatedFlows.length > 0 && (
+            <div className="grid grid-cols-[88px_1fr] items-start gap-2 px-2.5 py-2">
+              <dt className="text-muted-foreground">承接流转</dt>
+              <dd className="m-0 flex min-w-0 flex-col gap-1">
+                {relatedFlows.map((fl) => (
+                  <div className="flex flex-wrap items-center gap-1" key={fl.id}>
+                    <Workflow className="size-3 shrink-0 text-info" />
+                    <Badge className="font-mono" size="sm" variant="outline">
+                      {fl.id}
                     </Badge>
-                    <span className="truncate text-muted-foreground">{q.ask}</span>
+                    <span className="break-words font-mono text-foreground">
+                      {fl.from_state} → {fl.to_state}
+                    </span>
                   </div>
-                  <div className="font-medium text-foreground">
-                    结论：{q.answer || '（已确认）'}
-                  </div>
-                </div>
-              ))}
+                ))}
+              </dd>
             </div>
-          </section>
-        </>
-      )}
+          )}
+
+          {/* Resolved Decisions */}
+          {resolvedRelatedQs.length > 0 && (
+            <div className="grid grid-cols-[88px_1fr] items-start gap-2 px-2.5 py-2">
+              <dt className="text-muted-foreground">关联决策</dt>
+              <dd className="m-0 flex min-w-0 flex-col gap-1.5">
+                {resolvedRelatedQs.map((q) => (
+                  <div className="flex min-w-0 flex-col gap-0.5" key={q.id}>
+                    <div className="flex min-w-0 items-center gap-1">
+                      <Badge className="font-mono" size="sm" variant="success">
+                        {q.id}
+                      </Badge>
+                      <span className="truncate text-muted-foreground">{q.ask}</span>
+                    </div>
+                    <div className="break-words font-medium text-foreground">
+                      结论：{q.answer || '（已确认）'}
+                    </div>
+                  </div>
+                ))}
+              </dd>
+            </div>
+          )}
+        </dl>
+      </section>
 
       <Separator />
 
-      {/* 4. Executable Verification Command & Terminal Output */}
+      {/* 3. Executable Verification Command & Terminal Output */}
       <section className="flex flex-col gap-1.5">
         <div className="font-semibold text-muted-foreground text-xs">
-          {relatedFlows.length > 0 ? '4.' : '3.'} 可执行验收命令与证据
+          可执行验收命令与证据 · Verify
         </div>
 
         <div className="flex flex-col gap-2 rounded-lg border bg-muted/40 p-2.5">
@@ -360,17 +411,18 @@ function FeatureDetailBody({
                     ) : (
                       <XCircle className="size-3" />
                     )}
-                    {feature.last_verify.passed ? '验收通过' : `退出码 ${feature.last_verify.exit_code}`}
+                    {feature.last_verify.passed
+                      ? '验收通过'
+                      : `退出码 ${feature.last_verify.exit_code}`}
                   </Badge>
                   <span className="font-mono text-muted-foreground">
-                    {feature.last_verify.duration_ms}ms · {formatShortTime(feature.last_verify.verified_at)}
+                    {feature.last_verify.duration_ms}ms ·{' '}
+                    {formatShortTime(feature.last_verify.verified_at)}
                   </span>
                 </div>
 
                 {feature.last_verify.output_excerpt && (
-                  <CollapsibleTrigger
-                    render={<Button size="xs" variant="ghost" />}
-                  >
+                  <CollapsibleTrigger render={<Button size="xs" variant="ghost" />}>
                     {showLog ? (
                       <ChevronDown className="size-3.5" />
                     ) : (
@@ -383,7 +435,7 @@ function FeatureDetailBody({
 
               {feature.last_verify.output_excerpt && (
                 <CollapsiblePanel>
-                  <pre className="mt-2 max-h-48 overflow-auto rounded-md border bg-card p-2 font-mono text-[11px] text-foreground leading-relaxed whitespace-pre-wrap">
+                  <pre className="mt-2 max-h-48 overflow-auto rounded-md border bg-card p-2 font-mono text-[11px] text-foreground leading-relaxed whitespace-pre-wrap break-words">
                     {feature.last_verify.output_excerpt}
                   </pre>
                 </CollapsiblePanel>
@@ -453,7 +505,7 @@ export function DetailDrawer({
   if (!open) return null;
 
   return (
-    <aside className="flex h-full w-[380px] shrink-0 flex-col border-l bg-card">
+    <aside className="flex h-full w-[360px] shrink-0 flex-col border-l bg-card">
       <div className="flex items-center justify-between gap-2 border-b px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="font-semibold text-foreground text-xs">功能详情检查器</span>

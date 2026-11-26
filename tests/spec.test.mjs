@@ -8,22 +8,31 @@ import { afterEach, describe, it } from 'node:test';
 import { hasTable, initDatabase, inspectDatabaseTables } from '../src/db.mjs';
 import {
   addQuestion,
+  applySpecBatch,
   commitWave,
   computeStatus,
   exportSpecPack,
   importSpecPack,
   removeModule,
+  removeScreen,
   resolveQuestion,
   setCharter,
   upsertFeature,
   upsertFlow,
   upsertModule,
+  upsertScreen,
   verifyFeatures,
 } from '../src/engine.mjs';
 import { readPrototypePayload, startUiServer } from '../src/server.mjs';
-import { dedupeRepoPaths } from '../src/registry.mjs';
+import {
+  dedupeRepoPaths,
+  isEphemeralTempPath,
+  recordActiveRepo,
+  resolveTargetRepo,
+} from '../src/registry.mjs';
 import { getSkillReferences } from '../src/skills.mjs';
 import { runCli } from '../src/cli.mjs';
+import { runUiCheck } from '../src/ui-check.mjs';
 
 const PLUGIN_ROOT = 'C:/Users/Arrake/.gemini/config/plugins/spec';
 const PLUGIN_GATE_SCRIPT = `${PLUGIN_ROOT}/hooks/spec-gate.mjs`;
@@ -193,6 +202,22 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
       () => upsertFeature(dir, { id: 'F1', deps: ['F3'] }),
       /依赖存在循环/
     );
+
+    // Stateful desktop app with Screen S1 + 3 active features requires closed Flow before coding/committing
+    st = computeStatus(dir, { includeGit: false });
+    assert.equal(
+      st.flow_warnings.some((w) => w.kind === 'missing_stateful_flows'),
+      true
+    );
+    upsertFlow(dir, {
+      id: 'FL1',
+      scene: '主机开荒体检',
+      from_state: '待提取',
+      to_state: '体检完成',
+      trigger_event: '复核并执行白盒体检',
+      features: ['F2', 'F3'],
+      is_terminal: true,
+    });
 
     // 4. Question blocking Screen S1 blocks both F2 and F3 (and sets can_code = false)
     addQuestion(dir, {
@@ -492,8 +517,17 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
       '--json',
     ]);
     assert.equal(forkCode, 0);
-    const forkSt = computeStatus(forkDir, { includeGit: false });
+    let forkSt = computeStatus(forkDir, { includeGit: false });
     assert.equal(forkSt.open_questions.length, 0);
+    // Subtree pack omits Charter (`charter: null`), so hardened Charter gate blocks coding until Charter is locked
+    assert.equal(forkSt.charter.is_locked, false);
+    assert.equal(forkSt.can_code, false);
+    setCharter(forkDir, {
+      goal: '独立认证子项目',
+      form: 'web',
+      non_goals: ['不做SSO企业目录'],
+    });
+    forkSt = computeStatus(forkDir, { includeGit: false });
     assert.equal(forkSt.can_code, true);
 
     // Module removal safety: cannot remove AUTH in srcDir without --force, succeeds with --force
@@ -613,7 +647,17 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
     const dbDump = inspectDatabaseTables(legacyDir);
     assert.deepEqual(
       dbDump.tables.map((t) => t.name),
-      ['charter', 'modules', 'features', 'feature_deps', 'flows', 'questions', 'verifications']
+      [
+        'charter',
+        'modules',
+        'screens',
+        'features',
+        'feature_deps',
+        'screen_features',
+        'flows',
+        'questions',
+        'verifications',
+      ]
     );
 
     // Part C: UI Server + /api/prototype + classic IIFE bundle verification
@@ -830,9 +874,16 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
 
     const directV = verifyFeatures(legDir);
     assert.equal(directV.all_passed, true);
-    assert.equal(directV.can_commit, true);
+    // Migrated v1.0 DB has empty Charter, so hardened gate keeps can_commit=false until Charter is locked
+    assert.equal(directV.can_commit, false);
+    setCharter(legDir, {
+      goal: '迁移后补全产品总纲',
+      form: 'cli',
+      non_goals: ['不做GUI'],
+    });
     const directSt = computeStatus(legDir, { includeGit: false });
     assert.equal(directSt.features[0].state, 'green');
+    assert.equal(directSt.can_commit, true);
 
     // 2. Module -> Screen promotion on --layout/--prototype & explicit --kind module rejection
     const dir = makeTempDir('spec-edge-');
@@ -894,7 +945,11 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
 
     verifyFeatures(dir);
     writeDiskFile(dir, 'src/pay.js', 'export const ok = 1;\n');
-    const w1 = commitWave(dir, { message: 'Wave 1 pay' });
+    // Without Charter locked, default commitWave is blocked by warnings unless allowWarnings: true
+    const blockedW1 = commitWave(dir, { message: 'Wave 1 pay' });
+    assert.equal(blockedW1.committed, false);
+    assert.equal(blockedW1.blocked_by_warnings, true);
+    const w1 = commitWave(dir, { message: 'Wave 1 pay', allowWarnings: true });
     assert.equal(w1.committed, true);
 
     // Promote P3 later -> active, verify it, then make a manual non-spec git commit BEFORE spec commit
@@ -1092,7 +1147,7 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
       }
 
       const pluginRulesMd = fs.readFileSync(path.join(PLUGIN_ROOT, 'rules', 'AGENTS.md'), 'utf8');
-      assert.match(pluginRulesMd, /无论目标目录是否已初始化 `\.spec\/` 或用户是否输入 `\/spec`/);
+      assert.match(pluginRulesMd, /精准触发边界（普通非 Spec 仓库零打扰）/);
       assert.match(pluginRulesMd, /references\/tech-stack-guide\.md/);
       assert.match(pluginRulesMd, /references\/ui-stack-guide\.md/);
     }
@@ -1198,6 +1253,68 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
     assert.match(freshDeny.reason, /tech-stack-guide\.md/);
     assert.match(freshDeny.reason, /ui-stack-guide\.md/);
 
+    // spec-gate allows .spec/tokens.css while can_code=false, allows non-Spec workspaces when SPECFLOW_ROOT moves, and fails closed inside .spec/ repos
+    const tokensAllow = invokeSpecGate('pre-tool', {
+      workspacePaths: [projDir],
+      toolCall: { args: { Path: path.join(projDir, '.spec', 'tokens.css') } },
+    });
+    assert.equal(tokensAllow.decision, 'allow');
+
+    const nonSpecDir = makeTempDir('non-spec-plain-repo-');
+    const movedEnv = { ...process.env, SPECFLOW_ROOT: path.join(nonSpecDir, 'missing-specflow') };
+    const nonSpecGateRes = spawnSync(process.execPath, [PLUGIN_GATE_SCRIPT, 'pre-tool'], {
+      input: JSON.stringify({
+        workspacePaths: [nonSpecDir],
+        toolCall: { args: { Path: path.join(nonSpecDir, 'src', 'plain.ts') } },
+      }),
+      encoding: 'utf8',
+      env: movedEnv,
+    });
+    assert.equal(nonSpecGateRes.status, 0);
+    assert.equal(JSON.parse(nonSpecGateRes.stdout).decision, 'allow');
+
+    const failClosedRes = spawnSync(process.execPath, [PLUGIN_GATE_SCRIPT, 'pre-tool'], {
+      input: JSON.stringify({
+        workspacePaths: [projDir],
+        toolCall: { args: { Path: path.join(projDir, 'src', 'blocked.ts') } },
+      }),
+      encoding: 'utf8',
+      env: movedEnv,
+    });
+    assert.equal(failClosedRes.status, 0);
+    assert.equal(JSON.parse(failClosedRes.stdout).decision, 'deny');
+
+    // spec-gate stop hook reminds on stale > 0 even when executionNum > 2 (no execNum <= 2 cap)
+    const fakeHome = makeTempDir('fake-home-stop-');
+    setCharter(projDir, { goal: '门禁停止提醒验证', form: 'cli', non_goals: ['不做GUI'] });
+    upsertModule(projDir, { id: 'M_STOP', title: '停止钩子模块' });
+    upsertFeature(projDir, {
+      id: 'F_STOP',
+      parent_id: 'M_STOP',
+      title: '测试Stale提醒',
+      rule: 'v1',
+      verify_cmd: 'node -e "process.exit(0)"',
+    });
+    verifyFeatures(projDir);
+    upsertFeature(projDir, { id: 'F_STOP', rule: 'v2-mutated' }); // now F_STOP is stale & can_code=true!
+    writeDiskFile(
+      fakeHome,
+      '.gemini/spec-registry.json',
+      JSON.stringify({ by_conversation: { 'conv-stop-test': projDir } })
+    );
+    const stopContinueRes = spawnSync(process.execPath, [PLUGIN_GATE_SCRIPT, 'stop'], {
+      input: JSON.stringify({
+        conversationId: 'conv-stop-test',
+        terminationReason: 'NO_TOOL_CALL',
+        executionNum: 5,
+        workspacePaths: [projDir],
+      }),
+      encoding: 'utf8',
+      env: { ...process.env, USERPROFILE: fakeHome, HOME: fakeHome },
+    });
+    assert.equal(stopContinueRes.status, 0);
+    assert.equal(JSON.parse(stopContinueRes.stdout).decision, 'continue');
+
     // 4. Standalone CLI `spec skill show` & `spec skill ref` work BEFORE `spec init` in an empty folder
     const bareDir = makeTempDir('spec-bare-uninitialized-');
     const runBin = (args) =>
@@ -1268,11 +1385,21 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
 
     const refTechRes = runBin(['skill', 'ref', 'tech']);
     assert.equal(refTechRes.status, 0);
+    assert.equal(refTechRes.stderr, '', 'bin/spec.mjs must emit 0 bytes on stderr');
     assert.match(refTechRes.stdout, /默认技术栈速查手册/);
     assert.doesNotMatch(refTechRes.stdout, /# UI 选型速查手册/);
 
+    // SPEC_DEBUG_WARNINGS=1 restores underlying Node experimental warnings
+    const debugWarnRes = spawnSync(process.execPath, [SPEC_BIN, 'skill', 'ref', 'tech'], {
+      cwd: bareDir,
+      encoding: 'utf8',
+      env: { ...process.env, SPEC_DEBUG_WARNINGS: '1' },
+    });
+    assert.equal(debugWarnRes.status, 0);
+
     const refUiFlagRes = runBin(['skill', 'ref', '--ui', '--json']);
     assert.equal(refUiFlagRes.status, 0);
+    assert.equal(refUiFlagRes.stderr, '');
     const uiOnly = JSON.parse(refUiFlagRes.stdout);
     assert.deepEqual(
       uiOnly.references.map((r) => r.id),
@@ -1282,5 +1409,511 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
     const refBadRes = runBin(['skill', 'ref', 'unknown-guide']);
     assert.equal(refBadRes.status, 1);
     assert.match(refBadRes.stderr, /未知选型参考文档/);
+  });
+
+  it('supports orthogonal Screens, --figma, M:N screen_features, multi-variant prototypes, RTM triplets, and --screen export/fork', async () => {
+    const dir = makeTempDir('spec-ortho-screen-');
+    initDatabase(dir);
+    setCharter(dir, {
+      goal: '多模块告警控制台正交界面测试',
+      form: 'web',
+      form_note: 'React + Coss UI',
+      non_goals: ['不做移动端App'],
+    });
+
+    upsertModule(dir, { id: 'M_AUTH', title: '鉴权能力模块', responsibility: '令牌签发与会话校验' });
+    upsertModule(dir, { id: 'M_ALERT', title: '告警引擎模块', responsibility: '阈值聚合与静默规则' });
+
+    upsertFeature(dir, {
+      id: 'F_AUTH',
+      parent_id: 'M_AUTH',
+      title: '操作员权限校验',
+      rule: '确认静默操作需具备值班长角色',
+      verify_cmd: 'node -e "process.exit(0)"',
+    });
+    upsertFeature(dir, {
+      id: 'F_ACK',
+      parent_id: 'M_ALERT',
+      title: '告警一键确认与静默',
+      rule: '支持静默 1 小时并记录审计人',
+      deps: ['F_AUTH'],
+      verify_cmd: 'node -e "process.exit(0)"',
+    });
+
+    // Write design tokens + multi-variant prototypes (directory + stem variants)
+    writeDiskFile(dir, '.spec/tokens.css', ':root { --bg: #0f172a; --fg: #f8fafc; }\n');
+    writeDiskFile(dir, '.spec/prototypes/triage/a.html', '<!doctype html><main>Variant A Split</main>');
+    writeDiskFile(dir, '.spec/prototypes/triage/b.html', '<!doctype html><main>Variant B Drawer</main>');
+    writeDiskFile(dir, '.spec/prototypes/summary.html', '<!doctype html><main>Summary Base</main>');
+    writeDiskFile(dir, '.spec/prototypes/summary.v2.html', '<!doctype html><main>Summary V2</main>');
+
+    // First-class orthogonal screen linking features from BOTH M_AUTH and M_ALERT
+    const s1 = upsertScreen(dir, {
+      id: 'S_TRIAGE',
+      title: '告警分诊主控台',
+      responsibility: '跨模块聚合权限校验与告警确认操作',
+      layout: '三栏高密度分诊工作台',
+      prototype: '.spec/prototypes/triage/',
+      figma_url: 'https://www.figma.com/design/abc123/SpecWorkbench?node-id=1-2',
+      features: ['F_AUTH', 'F_ACK'],
+    });
+    assert.equal(s1.figma_url, 'https://www.figma.com/design/abc123/SpecWorkbench?node-id=1-2');
+    assert.deepEqual(s1.features, ['F_ACK', 'F_AUTH']);
+
+    // Legacy `mod set --kind screen --figma --features` mirrors cleanly into `screens`
+    await runCli([
+      'mod',
+      'set',
+      'S_SUMMARY',
+      '--kind',
+      'screen',
+      '--title',
+      '值班概览页',
+      '--prototype',
+      'summary.html',
+      '--figma',
+      'https://www.figma.com/design/abc123/Summary',
+      '--features',
+      'F_ACK',
+      '--dir',
+      dir,
+      '--json',
+    ]);
+
+    upsertFlow(dir, {
+      id: 'FL_ACK',
+      scene: '告警分诊',
+      from_state: 'open',
+      to_state: 'closed',
+      features: ['F_ACK'],
+      is_terminal: true,
+    });
+
+    let st = computeStatus(dir, { includeGit: false });
+    assert.equal(st.tokens_css_exists, true);
+    assert.equal(st.summary.module_count, 2);
+    assert.equal(st.summary.screen_count, 2);
+    assert.equal(st.screens.length, 2);
+
+    const scrTriage = st.screens.find((s) => s.id === 'S_TRIAGE');
+    assert.equal(scrTriage.tokens_css_exists, true);
+    assert.equal(scrTriage.prototype_exists, true);
+    assert.equal(scrTriage.variants.length, 2);
+    assert.deepEqual(
+      scrTriage.variants.map((v) => v.path),
+      ['.spec/prototypes/triage/a.html', '.spec/prototypes/triage/b.html']
+    );
+    assert.ok(
+      st.rtm_triplets.includes('Screen S_TRIAGE (告警分诊主控台) surfaces [F_AUTH, F_ACK]')
+    );
+
+    const scrSummary = st.screens.find((s) => s.id === 'S_SUMMARY');
+    assert.equal(scrSummary.variants.length, 2);
+    assert.equal(scrSummary.figma_url, 'https://www.figma.com/design/abc123/Summary');
+
+    // Blocking orthogonal screen S_TRIAGE marks linked features F_AUTH & F_ACK as `question` and blocks coding
+    addQuestion(dir, {
+      id: 'Q_VAR',
+      ask: '分诊主控台选用变体 A 三栏还是变体 B 抽屉？',
+      blocks: ['S_TRIAGE'],
+    });
+    st = computeStatus(dir, { includeGit: false });
+    assert.equal(st.can_code, false);
+    assert.equal(st.features.find((f) => f.id === 'F_AUTH').state, 'question');
+    assert.equal(st.features.find((f) => f.id === 'F_ACK').state, 'question');
+
+    resolveQuestion(dir, 'Q_VAR', '选用变体 A 三栏');
+    const vScr = verifyFeatures(dir, { targetId: 'S_TRIAGE' });
+    assert.equal(vScr.all_passed, true);
+    assert.equal(vScr.verified_count, 2);
+
+    // Export subtree by `--screen S_TRIAGE` and fork into a new repo with `--prefix OPS`
+    const scrPackPath = path.join(dir, 'triage-screen.spec-pack.json');
+    assert.equal(
+      await runCli([
+        'export',
+        '--screen',
+        'S_TRIAGE',
+        '-o',
+        scrPackPath,
+        '--dir',
+        dir,
+        '--json',
+      ]),
+      0
+    );
+    const forkDir = makeTempDir('spec-fork-scr-');
+    assert.equal(
+      await runCli([
+        'fork',
+        scrPackPath,
+        '--prefix',
+        'OPS',
+        '--keep-answers',
+        '--dir',
+        forkDir,
+        '--json',
+      ]),
+      0
+    );
+    const forkSt = computeStatus(forkDir, { includeGit: false });
+    assert.ok(forkSt.screens.some((s) => s.id === 'OPS_S_TRIAGE'));
+    assert.equal(
+      forkSt.screens.find((s) => s.id === 'OPS_S_TRIAGE').figma_url,
+      'https://www.figma.com/design/abc123/SpecWorkbench?node-id=1-2'
+    );
+    assert.deepEqual(
+      forkSt.screens.find((s) => s.id === 'OPS_S_TRIAGE').feature_ids.slice().sort(),
+      ['OPS_F_ACK', 'OPS_F_AUTH']
+    );
+
+    // Removing orthogonal screen S_TRIAGE unlinks M:N features without deleting capability features
+    removeScreen(dir, 'S_TRIAGE');
+    st = computeStatus(dir, { includeGit: false });
+    assert.equal(st.screens.some((s) => s.id === 'S_TRIAGE'), false);
+    assert.equal(st.features.length, 2);
+  });
+
+  it('enforces Anti-Schema/Anti-Bloat text validation, Tarjan SCC sink_trap_cycle, missing_stateful_flows, and broken_warnings gates', async () => {
+    const dir = makeTempDir('spec-hardened-gates-');
+    initDatabase(dir);
+
+    // 1. Positive technical prose (SQLite WAL, Argon2id (64MB), JSON fallback, single prototype path) passes cleanly
+    setCharter(dir, {
+      goal: '本地优先加密知识库与 JSON 导入工具',
+      form: 'desktop',
+      form_note: 'Wails v3 + SQLite WAL + Coss UI',
+      non_goals: ['不做多租户云同步'],
+    });
+    upsertModule(dir, { id: 'M_STORE', title: '加密存储模块', responsibility: '读取 JSON 损坏回退默认值并加密写入 SQLite' });
+    upsertScreen(dir, { id: 'S_MAIN', title: '主工作区', prototype: '.spec/prototypes/main.html' });
+    upsertFeature(dir, {
+      id: 'F_OK1',
+      parent_id: 'M_STORE',
+      title: '主密钥派生加密',
+      rule: '使用 Argon2id (64MB) 派生密钥写入本地 SQLite，读取 JSON 损坏回退默认值',
+      verify_cmd: 'node -e "process.exit(0)"',
+    });
+    upsertFeature(dir, {
+      id: 'F_OK2',
+      parent_id: 'M_STORE',
+      title: '笔记全文检索',
+      rule: '响应延迟小于 50ms，高亮匹配摘要',
+      deps: ['F_OK1'],
+      verify_cmd: 'node -e "process.exit(0)"',
+    });
+
+    // 2. Reject all 5 Anti-Schema / Anti-Bloat trap classes via both JS API and CLI (exitCode != 0)
+    assert.throws(
+      () => setCharter(dir, { goal: 'CREATE TABLE users (id INTEGER PRIMARY KEY, email VARCHAR(120))' }),
+      /SQL DDL/
+    );
+    assert.equal(
+      await runCli([
+        'feat',
+        'set',
+        'F_BAD_ORM',
+        '--parent',
+        'M_STORE',
+        '--title',
+        'ORM泄露',
+        '--rule',
+        "export const t = sqliteTable('t', { id: integer('id') });",
+        '--verify',
+        'echo ok',
+        '--dir',
+        dir,
+        '--json',
+      ]),
+      1
+    );
+    assert.throws(
+      () =>
+        upsertFeature(dir, {
+          id: 'F_BAD_PRISMA',
+          parent_id: 'M_STORE',
+          title: 'Prisma泄露',
+          rule: 'model User { id Int @id @default(autoincrement()) }',
+          verify_cmd: 'echo ok',
+        }),
+      /ORM/
+    );
+    assert.throws(
+      () =>
+        upsertFeature(dir, {
+          id: 'F_BAD_MD',
+          parent_id: 'M_STORE',
+          title: '字段表泄露',
+          rule: '| 字段 | 类型 | 约束 |\n| --- | --- | --- |\n| id | uuid | PK |',
+          verify_cmd: 'echo ok',
+        }),
+      /Markdown 字段类型表/
+    );
+    assert.throws(
+      () =>
+        addQuestion(dir, {
+          id: 'Q_BAD_SCHEMA',
+          ask: '请确认 Schema: {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"id":{"type":"string"}}}',
+        }),
+      /JSON Schema/
+    );
+    assert.throws(
+      () =>
+        upsertFeature(dir, {
+          id: 'F_BAD_PATHS',
+          parent_id: 'M_STORE',
+          title: '路径堆砌',
+          rule: '依次修改 src/a/one.ts, src/b/two.ts, src/c/three.tsx 三个文件实现逻辑',
+          verify_cmd: 'echo ok',
+        }),
+      /源码文件路径清单/
+    );
+
+    // 3. `missing_stateful_flows` blocks can_code & can_commit until Flows are defined (unless `--note stateless/无状态`)
+    let st = computeStatus(dir, { includeGit: false });
+    assert.equal(
+      st.flow_warnings.some((w) => w.kind === 'missing_stateful_flows'),
+      true
+    );
+    assert.equal(st.can_code, false);
+
+    setCharter(dir, { form_note: '纯静态无状态预览工具 (stateless)' });
+    st = computeStatus(dir, { includeGit: false });
+    assert.deepEqual(st.flow_warnings, []);
+    assert.equal(st.can_code, true);
+
+    // Restore stateful note and test Tarjan SCC `sink_trap_cycle` vs 3-state resident cycle
+    setCharter(dir, { form_note: 'Wails v3 有状态桌面端' });
+    upsertFlow(dir, { id: 'FL_TRAP_1', scene: '死循环流', from_state: 'init', to_state: 'loop_a', features: ['F_OK1'] });
+    upsertFlow(dir, { id: 'FL_TRAP_2', scene: '死循环流', from_state: 'loop_a', to_state: 'loop_b', features: ['F_OK2'] });
+    upsertFlow(dir, { id: 'FL_TRAP_3', scene: '死循环流', from_state: 'loop_b', to_state: 'loop_a', features: ['F_OK2'] });
+
+    st = computeStatus(dir, { includeGit: false });
+    assert.equal(
+      st.flow_warnings.some((w) => w.kind === 'sink_trap_cycle' && w.scene === '死循环流'),
+      true
+    );
+    assert.equal(st.can_code, false);
+
+    // Add terminal escape from loop_b -> done, plus a standalone 3-state theme cycle (light -> dark -> system -> light) -> 0 warnings!
+    upsertFlow(dir, {
+      id: 'FL_TRAP_EXIT',
+      scene: '死循环流',
+      from_state: 'loop_b',
+      to_state: 'done',
+      features: ['F_OK2'],
+      is_terminal: true,
+    });
+    upsertFlow(dir, { id: 'FL_TH1', scene: '主题轮换', from_state: 'light', to_state: 'dark', features: ['F_OK1'] });
+    upsertFlow(dir, { id: 'FL_TH2', scene: '主题轮换', from_state: 'dark', to_state: 'system', features: ['F_OK1'] });
+    upsertFlow(dir, { id: 'FL_TH3', scene: '主题轮换', from_state: 'system', to_state: 'light', features: ['F_OK1'] });
+
+    st = computeStatus(dir, { includeGit: false });
+    assert.deepEqual(st.flow_warnings, []);
+    assert.equal(st.can_code, true);
+
+    // 4. `broken_warnings` (`active` -> `later`) blocks BOTH `can_code` and `can_commit`, CLI `spec commit` fails without `--allow-warnings`
+    upsertFeature(dir, { id: 'F_LAT', parent_id: 'M_STORE', title: '二期导出', plan: 'later' });
+    upsertFeature(dir, { id: 'F_OK2', deps: ['F_OK1', 'F_LAT'] });
+    st = computeStatus(dir, { includeGit: false });
+    assert.equal(st.broken_warnings.length, 1);
+    assert.equal(st.can_code, false);
+    assert.equal(st.can_commit, false);
+  });
+
+  it('supports atomic batch spec apply, rejects unknown --table, fixes registry/server/prototype ESM+tokens bundling, and runs spec ui-check', async () => {
+    const dir = makeTempDir('spec-batch-srv-');
+    await runCli(['init', '--dir', dir, '--json']);
+
+    // 1. Atomic rollback when an item inside `spec apply` fails validation
+    assert.throws(
+      () =>
+        applySpecBatch(dir, {
+          charter: { goal: '原子回滚验证', form: 'cli', non_goals: ['不做GUI'] },
+          modules: [{ id: 'M1', title: '核心模块' }],
+          features: [
+            {
+              id: 'F_BAD',
+              parent_id: 'M1',
+              title: '违规DDL',
+              rule: 'CREATE TABLE bad_dump (id INT PRIMARY KEY)',
+              verify_cmd: 'echo ok',
+            },
+          ],
+        }),
+      /SQL DDL/
+    );
+    // Charter & M1 must NOT have been committed due to transaction rollback
+    assert.equal(computeStatus(dir, { includeGit: false }).modules.length, 0);
+
+    // 2. Valid `spec apply -f <json>` with out-of-order feature `deps` + orthogonal screens + resolved questions
+    const batchFile = writeDiskFile(
+      dir,
+      'batch.json',
+      JSON.stringify({
+        charter: {
+          goal: '批量原子建模工作台',
+          form: 'web',
+          form_note: 'React + Coss UI',
+          non_goals: ['不做移动端'],
+        },
+        modules: [{ id: 'M_CORE', title: '规则核心', resp: '计算与校验' }],
+        screens: [
+          {
+            id: 'S_DASH',
+            title: '控制台主屏',
+            layout: '双栏工作台',
+            prototype: '.spec/prototypes/dash.html',
+            figma: 'https://www.figma.com/design/xyz/Dash',
+            features: ['F_TOP', 'F_BASE'],
+          },
+        ],
+        features: [
+          // Listed BEFORE F_BASE to verify topological sort inside applySpecBatch!
+          {
+            id: 'F_TOP',
+            parent: 'M_CORE',
+            title: '上层聚合',
+            deps: ['F_BASE'],
+            verify: 'node -e "process.exit(0)"',
+          },
+          {
+            id: 'F_BASE',
+            parent: 'M_CORE',
+            title: '底层采集',
+            verify: 'node -e "process.exit(0)"',
+          },
+        ],
+        flows: [
+          {
+            id: 'FL1',
+            scene: '主控流',
+            from: 'idle',
+            to: 'done',
+            features: ['F_TOP'],
+            terminal: true,
+          },
+        ],
+        questions: [{ id: 'Q1', ask: '默认密度？', blocks: ['S_DASH'] }],
+        resolve_questions: { Q1: '紧凑高密度' },
+      })
+    );
+
+    assert.equal(await runCli(['apply', '-f', batchFile, '--dir', dir, '--json']), 0);
+    const stAfterBatch = computeStatus(dir, { includeGit: false });
+    assert.equal(stAfterBatch.can_code, true);
+    assert.equal(stAfterBatch.screens.length, 1);
+    assert.deepEqual(stAfterBatch.screens[0].feature_ids, ['F_BASE', 'F_TOP']);
+
+    // 3. `spec db --table <unknown>` exits 1 with clear error message
+    const badDbRes = spawnSync(
+      process.execPath,
+      [SPEC_BIN, 'db', '--table', 'no_such_table', '--dir', dir],
+      { encoding: 'utf8' }
+    );
+    assert.equal(badDbRes.status, 1);
+    assert.match(badDbRes.stderr, /未知数据表 "no_such_table"/);
+
+    // 4. `registry.mjs` allows `W:\tmp\spec-my-app` when system TMP is elsewhere, while filtering `os.tmpdir()` and `spec-bench-*`
+    const prevTmp = process.env.TMP;
+    const prevTemp = process.env.TEMP;
+    try {
+      process.env.TMP = path.join(dir, 'fake_sys_tmp');
+      process.env.TEMP = path.join(dir, 'fake_sys_tmp');
+      assert.equal(isEphemeralTempPath('W:\\tmp\\spec-my-app'), false);
+      assert.equal(isEphemeralTempPath('W:\\tmp\\spec-bench-local-123'), true);
+      assert.equal(isEphemeralTempPath(path.join(dir, 'fake_sys_tmp', 'any-temp-proj')), true);
+    } finally {
+      if (prevTmp === undefined) delete process.env.TMP;
+      else process.env.TMP = prevTmp;
+      if (prevTemp === undefined) delete process.env.TEMP;
+      else process.env.TEMP = prevTemp;
+    }
+
+    // 5. `server.mjs`: `.spec/tokens.css` @import, CSS `url(...)`, `<script type="module">` relative ESM, and transparent SVG wrapper
+    writeDiskFile(
+      dir,
+      '.spec/tokens.css',
+      ':root { --bg-canvas: #f8fafc; --fg-ink: #0f172a; --accent: #0f766e; }\n'
+    );
+    writeDiskFile(
+      dir,
+      '.spec/prototypes/dot.svg',
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="3"/></svg>'
+    );
+    writeDiskFile(
+      dir,
+      '.spec/prototypes/lib/math.js',
+      'export const ANSWER = 42;\n'
+    );
+    writeDiskFile(
+      dir,
+      '.spec/prototypes/entry.js',
+      "import { ANSWER } from './lib/math.js';\ndocument.body.dataset.answer = String(ANSWER);\n"
+    );
+    writeDiskFile(
+      dir,
+      '.spec/prototypes/dash.html',
+      `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dash Prototype</title>
+  <style>
+    @import "../tokens.css";
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 16px; background: var(--bg-canvas); color: var(--fg-ink); font-family: system-ui, sans-serif; }
+    .icon { background-image: url("./dot.svg"); width: 16px; height: 16px; display: inline-block; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>控制台预览</h1>
+    <label class="sr-only" for="q">搜索过滤关键词</label>
+    <input id="q" type="text" value="gateway-01">
+    <span class="icon"></span>
+  </main>
+  <script type="module" src="./entry.js"></script>
+</body>
+</html>`
+    );
+
+    const dashPayload = readPrototypePayload(dir, '.spec/prototypes/dash.html');
+    assert.match(dashPayload.rendered_content, /--bg-canvas:\s*#f8fafc/);
+    assert.match(dashPayload.rendered_content, /url\("data:image\/svg\+xml;base64,/);
+    assert.match(dashPayload.rendered_content, /data-prototype-esm-bootstrapper="1"/);
+    assert.match(dashPayload.rendered_content, /export const ANSWER = 42/);
+
+    const dotSvgPayload = readPrototypePayload(dir, '.spec/prototypes/dot.svg');
+    assert.doesNotMatch(dotSvgPayload.rendered_content, /background:#ffffff/i);
+    assert.match(dotSvgPayload.rendered_content, /background:transparent/);
+
+    // 6. `spec ui-check`: passes responsive prototype (ignoring 1x1 `.sr-only` label) & catches overflow/JS errors
+    const uiOk = await runUiCheck({
+      repoRoot: dir,
+      entry: '.spec/prototypes/dash.html',
+      viewports: '1280x800,720x800,390x844',
+    });
+    if (!uiOk.skipped) {
+      assert.equal(uiOk.passed, true, `Expected clean dash.html to pass ui-check: ${JSON.stringify(uiOk)}`);
+      assert.equal(uiOk.targets[0].viewports[0].clipped_elements_count, 0);
+
+      writeDiskFile(
+        dir,
+        '.spec/prototypes/bad-overflow.html',
+        '<!doctype html><html><head><meta charset="utf-8"></head><body><div style="width:1600px;height:40px;background:#000;color:#fff">Wide Overflow</div><script>throw new Error("boom");</script></body></html>'
+      );
+      const uiBadExit = await runCli([
+        'ui-check',
+        '--entry',
+        '.spec/prototypes/bad-overflow.html',
+        '--dir',
+        dir,
+        '--json',
+      ]);
+      assert.equal(uiBadExit, 1);
+    }
   });
 });

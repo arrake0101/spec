@@ -46,7 +46,7 @@ function detectHostTheme(): 'light' | 'dark' | null {
   try {
     // CRITICAL: Read ONLY the inline `style` attribute on `<html>` injected by Antigravity host.
     // Never read `getComputedStyle(document.documentElement)` directly because Coss UI defines
-    // `--background` on `:root` and `.dark` in app.css!
+    // `--background` on `:root` and `.dark` in styles.css!
     const inlineBg = document.documentElement.style.getPropertyValue('--background').trim();
     if (!inlineBg) return null;
     const probe = document.createElement('span');
@@ -85,7 +85,7 @@ export function App() {
     return p.get('repo') || '';
   });
 
-  const [activeViewId, setActiveViewId] = useState<string>('blueprint');
+  const [activeViewId, setActiveViewId] = useState<string>('board');
   const [selectedFeatureId, setSelectedFeatureId] = useState<string | null>(null);
   const [focusScreenRequest, setFocusScreenRequest] = useState<FocusScreenRequest | null>(null);
   const focusScreenSeqRef = useRef<number>(0);
@@ -166,16 +166,21 @@ export function App() {
   useEffect(() => {
     let cancelled = false;
 
+    const buildScopeParams = () => {
+      const params = new URLSearchParams();
+      const convId =
+        window.sidecar?.conversationId ||
+        new URLSearchParams(window.location.search).get('conversationId') ||
+        '';
+      if (convId) params.set('conversationId', convId);
+      if (selectedRepo) params.set('repo', selectedRepo);
+      if (hostWorkspaceUri) params.set('workspace', hostWorkspaceUri);
+      return params;
+    };
+
     const pollState = async (forceFull = false) => {
       try {
-        const params = new URLSearchParams();
-        const convId =
-          window.sidecar?.conversationId ||
-          new URLSearchParams(window.location.search).get('conversationId') ||
-          '';
-        if (convId) params.set('conversationId', convId);
-        if (selectedRepo) params.set('repo', selectedRepo);
-        if (hostWorkspaceUri) params.set('workspace', hostWorkspaceUri);
+        const params = buildScopeParams();
         if (!forceFull && etagRef.current) params.set('etag', etagRef.current);
 
         const res = await sidecarFetch(`/api/state?${params.toString()}`, { method: 'GET' });
@@ -220,7 +225,9 @@ export function App() {
     let es: EventSource | null = null;
     if (!window.sidecar && typeof EventSource !== 'undefined') {
       try {
-        es = new EventSource('/events');
+        const esParams = buildScopeParams();
+        const qs = esParams.toString();
+        es = new EventSource(qs ? `/events?${qs}` : '/events');
         es.onmessage = () => pollState(false);
       } catch {
         // ignore if unsupported
@@ -296,7 +303,7 @@ export function App() {
             </CardTitle>
             <CardDescription className="text-xs leading-relaxed">
               在左侧对话中输入 <code className="rounded bg-muted px-1.5 py-0.5 font-mono">/spec &lt;产品目标或需求&gt;</code>
-              ，Agent 会初始化状态库、锁定总纲与两层功能树，并实时点亮工作台。
+              ，Agent 会初始化状态库、锁定总纲与能力模块图谱，并实时点亮看板工作台。
             </CardDescription>
           </CardHeader>
 
@@ -310,7 +317,11 @@ export function App() {
                 }
                 value={selectedRepo || AUTO_REPO_VALUE}
               >
-                <SelectTrigger className="font-mono text-xs" size="sm">
+                <SelectTrigger
+                  aria-label="选择已有 Spec 项目"
+                  className="font-mono text-xs"
+                  size="sm"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectPopup>
@@ -390,15 +401,23 @@ export function App() {
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <span
-                    className={`inline-block size-2 shrink-0 rounded-full ${
-                      liveConnected
-                        ? 'bg-emerald-500 ring-3 ring-emerald-500/20'
-                        : 'bg-red-500'
-                    }`}
+                  <Button
+                    aria-label={liveConnected ? '状态引擎实时同步中' : '状态引擎连接已断开'}
+                    className="size-5 p-0"
+                    size="icon-xs"
+                    variant="ghost"
                   />
                 }
-              />
+              >
+                <span
+                  aria-hidden="true"
+                  className={`inline-block size-2 shrink-0 rounded-full ${
+                    liveConnected
+                      ? 'bg-emerald-500 ring-3 ring-emerald-500/20'
+                      : 'bg-red-500'
+                  }`}
+                />
+              </TooltipTrigger>
               <TooltipPopup>
                 {liveConnected ? '状态引擎实时同步中' : '状态引擎连接已断开'}
               </TooltipPopup>
@@ -419,6 +438,7 @@ export function App() {
                   value={selectedRepo || AUTO_REPO_VALUE}
                 >
                   <SelectTrigger
+                    aria-label="切换当前 Spec 项目仓库"
                     className="w-auto min-w-0 max-w-[200px] font-mono text-xs"
                     size="sm"
                     title={`当前目录：${project.repo_root}`}
@@ -516,6 +536,7 @@ export function App() {
                   value={waveFilter}
                 >
                   <SelectTrigger
+                    aria-label="按 Git 波次筛选功能节点"
                     className="w-auto min-w-0 max-w-[186px] text-xs"
                     size="sm"
                     title="按本次未归档波次或历史 Git 存档筛选功能节点"
@@ -532,10 +553,10 @@ export function App() {
                 </Select>
 
                 <Button
-                  onClick={() => setActiveViewId('kanban_ledger')}
+                  onClick={() => setActiveViewId('waves_ledger')}
                   size="xs"
-                  title="查看推进看板与 Git 波次存档账本"
-                  variant={activeView.id === 'kanban_ledger' ? 'secondary' : 'outline'}
+                  title="查看拍板决策与 Git 波次存档账本"
+                  variant={activeView.id === 'waves_ledger' ? 'secondary' : 'outline'}
                 >
                   <GitCommitHorizontal className="size-3.5" />
                   存档 {project.git.total_commits}
@@ -548,6 +569,7 @@ export function App() {
 
             {selectedFeature && drawerCollapsed && (
               <Button
+                aria-label={`展开功能详情检查器 ${selectedFeature.id}`}
                 onClick={() => setDrawerCollapsed(false)}
                 size="xs"
                 title="展开功能详情检查器"
@@ -627,7 +649,7 @@ export function App() {
               </AlertTitle>
               <AlertDescription className="gap-1 text-xs">
                 {project.open_questions.map((q) => (
-                  <div key={q.id}>
+                  <div className="break-words" key={q.id}>
                     <span className="font-mono font-semibold">[{q.id}]</span>（阻塞{' '}
                     {q.blocks.join(', ') || '全局'}）：{q.ask}
                   </div>
@@ -642,9 +664,9 @@ export function App() {
           <main className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
             <ActiveViewComponent
               focusScreenRequest={focusScreenRequest}
-              onJumpToBlueprint={() => {
+              onJumpToBoard={() => {
                 setFocusScreenRequest(null);
-                setActiveViewId('blueprint');
+                setActiveViewId('board');
               }}
               onJumpToScreen={handleJumpToScreen}
               onSelectFeature={handleSelectFeature}

@@ -1,7 +1,9 @@
+import fs from 'node:fs';
 import path from 'node:path';
-import { findRepoRoot, hasTable, initDatabase, inspectDatabaseTables } from './db.mjs';
+import { findRepoRoot, initDatabase, inspectDatabaseTables } from './db.mjs';
 import {
   addQuestion,
+  applySpecBatch,
   clearCharter,
   commitWave,
   computeStatus,
@@ -11,11 +13,13 @@ import {
   removeFlow,
   removeModule,
   removeQuestion,
+  removeScreen,
   resolveQuestion,
   setCharter,
   upsertFeature,
   upsertFlow,
   upsertModule,
+  upsertScreen,
   verifyFeatures,
   writeSnapshot,
 } from './engine.mjs';
@@ -28,24 +32,30 @@ import {
   SKILL_MD,
 } from './skills.mjs';
 import { startUiServer } from './server.mjs';
+import { DEFAULT_UI_VIEWPORTS, runUiCheck } from './ui-check.mjs';
 
 export const VERSION = '1.0.0';
 
-const HELP_TEXT = `spec v${VERSION} — 极简四块产品图谱 · 原型草图预览 · 验证自动去重 · 分波存档与子树 Fork
+const HELP_TEXT = `spec v${VERSION} — 极简四块产品图谱 · 正交界面多变体预览 · 验证自动去重 · 分波存档与子树 Fork
 
 用法:
   spec init [--pi] [--claude] [--agents] [--no-git] [--dir <path>] [--json]
   spec status [--focus] [--json]
+  spec apply [-f <file.json|->] [--dir <path>] [--json]
 
   # 板块 1：产品总纲（Charter）
   spec charter set [--goal <一句话目标>] [--form <cli|web|desktop>] [--note <技术栈/UI底座与视觉基调>] [--non-goals <红线1,红线2>]
   spec charter show [--json]
   spec charter clear
 
-  # 板块 3：两层功能模块树（Modules/Screens -> Features）
-  spec mod set <id> --title <标题> [--kind <module|screen>] [--resp <一句话职责边界>] [--layout <空间分栏说明>] [--prototype <.spec/prototypes/xx.html>]
+  # 板块 3：两层能力树（Modules -> Features）与正交界面（Screens <-> Features）
+  spec mod set <id> --title <标题> [--kind <module|screen>] [--resp <一句话职责边界>] [--layout <空间分栏>] [--prototype <.spec/prototypes/xx.html>] [--figma <url>] [--features F1,F2]
   spec mod rm <id> [--force]
   spec mod ls [--kind <module|screen>] [--json]
+
+  spec screen set <S-ID> --title <标题> [--resp <职责边界>] [--layout <空间分栏>] [--prototype <.spec/prototypes/xx.html|dir/>] [--figma <url>] [--features F1,F2]
+  spec screen rm <S-ID> [--force]
+  spec screen ls [--json]
 
   spec feat set <id> --parent <模块ID> --title <标题> [--rule <确定性业务规则>] [--deps F1,F2] [--plan <active|later|cut>] [--verify <可执行验收命令>]
   spec feat rm <id>
@@ -57,22 +67,23 @@ const HELP_TEXT = `spec v${VERSION} — 极简四块产品图谱 · 原型草图
   spec flow ls [--scene <业务场景>] [--json]
 
   # 板块 4：拍板决策（Questions）
-  spec q add <id> --ask <问题与推荐项> [--blocks M1,F1]
+  spec q add <id> --ask <问题与推荐项> [--blocks M1,S1,F1]
   spec q resolve <id> [--answer <拍板结论>]
   spec q rm <id>
   spec q ls [--all] [--json]
 
   # 跨项目子树导出与 Fork 复用
-  spec export [--module M1,S1] [-o <pack.spec-pack.json>] [--json]
+  spec export [--module M1] [--screen S1] [-o <pack.spec-pack.json>] [--json]
   spec import <pack.spec-pack.json> [--prefix <ID前缀>] [--keep-answers] [--overwrite-charter] [--dir <path>] [--json]
   spec fork <pack.spec-pack.json> [--prefix <ID前缀>] [--keep-answers] [--dir <path>] [--json]
 
-  # 验证去重与真分波归档
-  spec verify [<featureId|moduleId>] [--all] [--json]
-  spec commit [-m <提交说明>] [--json]
+  # 验证去重、UI 多视口自检与真分波归档
+  spec verify [<featureId|moduleId|screenId>] [--all] [--json]
+  spec ui-check [--url <url> | --entry <fileOrDir>] [--viewports 1280x800,720x800,390x844] [--dir <path>] [--json]
+  spec commit [-m <提交说明>] [--allow-warnings] [--json]
 
   # 诊断、工作台与技能安装
-  spec db [--table <charter|modules|features|feature_deps|flows|questions|verifications>] [--json]
+  spec db [--table <charter|modules|screens|features|feature_deps|screen_features|flows|questions|verifications>] [--json]
   spec ui [--port 4310]
   spec skill install [<pi|claude|agents>] [--pi] [--claude] [--agents] [--target <pi|claude|agents>] [--json]
   spec skill show [--refs|--tech|--ui] [--json]
@@ -99,6 +110,8 @@ const BOOLEAN_FLAGS = new Set([
   'keep-answers',
   'reopen-questions',
   'overwrite-charter',
+  'allow-warnings',
+  'init',
 ]);
 
 const REPEATABLE_CSV_FLAGS = new Set([
@@ -110,6 +123,9 @@ const REPEATABLE_CSV_FLAGS = new Set([
   'module',
   'modules',
   'mod',
+  'screen',
+  'screens',
+  'viewports',
   'non-goals',
   'non-goal',
   'redlines',
@@ -161,6 +177,8 @@ function parseArgs(argv) {
       flags.message = argv[++i] || '';
     } else if (token === '-o') {
       flags.out = argv[++i] || '';
+    } else if (token === '-f') {
+      flags.file = argv[++i] || '';
     } else if (token === '-h') {
       flags.help = true;
     } else if (token === '-v') {
@@ -199,6 +217,15 @@ function resolveRoot(flags) {
   return found;
 }
 
+async function readStdinUtf8() {
+  if (process.stdin.isTTY) return '';
+  const chunks = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
 const STATE_ICON = {
   green: '✅',
   question: '🟡',
@@ -230,7 +257,7 @@ function printStatusText(st) {
   );
   console.log(
     st.can_code
-      ? `编码许可: ✅ 允许（当前可推进: ${st.next_ready.join(', ') || '无'}）｜ 波次归档: ${st.can_commit ? '✅ 可执行 spec commit' : '⏳ 待 active 功能全部跑绿'}`
+      ? `编码许可: ✅ 允许（当前可推进: ${st.next_ready.join(', ') || '无'}）｜ 波次归档: ${st.can_commit ? '✅ 可执行 spec commit' : '⏳ 待 active 功能全绿且元约束清零'}`
       : `编码许可: ⛔ 拦截业务源码写入（${st.code_block_reason}）`
   );
 
@@ -257,7 +284,10 @@ function printStatusText(st) {
   }
 
   console.log('\n产品功能模块树:');
-  if (st.modules.length === 0 && st.features.length === 0) {
+  const modIdsSet = new Set(st.modules.map((m) => m.id));
+  const orthogonalScreens = (st.screens || []).filter((scr) => !modIdsSet.has(scr.id));
+
+  if (st.modules.length === 0 && orthogonalScreens.length === 0 && st.features.length === 0) {
     console.log('  (空)');
   } else {
     const featsByMod = new Map();
@@ -294,6 +324,19 @@ function printStatusText(st) {
             `     ${STATE_ICON[f.state] || '•'} ${f.id} [${f.plan}] ${f.title}${depsStr}${waitStr}${reason}`
           );
         }
+      }
+    }
+
+    if (orthogonalScreens.length > 0) {
+      console.log('\n正交界面表面（Screens）:');
+      for (const scr of orthogonalScreens) {
+        const protoTag = scr.prototype
+          ? ` [原型: ${scr.prototype}${scr.prototype_exists ? ' ✓' : ' (待生成)'}${scr.variants?.length > 1 ? ` · ${scr.variants.length} 变体` : ''}]`
+          : '';
+        const figmaTag = scr.figma_url ? ` [Figma ✓]` : '';
+        console.log(
+          `  🖥️ ${scr.id} ${scr.title}${scr.responsibility ? ` — ${scr.responsibility}` : ''}${protoTag}${figmaTag} => [${scr.feature_ids.join(', ') || '未关联功能'}]`
+        );
       }
     }
   }
@@ -442,6 +485,39 @@ export async function runCli(argv) {
       );
     }
 
+    if (cmd === 'ui-check' || cmd === 'uicheck') {
+      const root = flags.dir
+        ? path.resolve(String(flags.dir))
+        : findRepoRoot(process.cwd()) || process.cwd();
+      const targetUrl = flags.url && flags.url !== true ? String(flags.url) : '';
+      const targetEntry =
+        flags.entry && flags.entry !== true ? String(flags.entry) : sub || '';
+      const vpSpec =
+        flags.viewports && flags.viewports !== true
+          ? String(flags.viewports)
+          : DEFAULT_UI_VIEWPORTS;
+
+      const res = await runUiCheck({
+        repoRoot: root,
+        url: targetUrl,
+        entry: targetEntry,
+        viewports: vpSpec,
+      });
+
+      if (flags.json) {
+        console.log(JSON.stringify(res, null, 2));
+      } else if (res.skipped) {
+        console.log(`ℹ️ UI 多视口检查已跳过: ${res.reason}`);
+      } else {
+        for (const t of res.targets) {
+          console.log(
+            `${t.passed ? '✅' : '🔴'} ${t.target} [溢出视口: ${t.overflow_viewports.join(', ') || '0'} · JS错误: ${t.console_errors.length + t.page_errors.length} · 断链: ${t.failed_local_assets.length} · 低对比度: ${t.low_contrast_count}]`
+          );
+        }
+      }
+      return res.skipped || res.passed ? 0 : 1;
+    }
+
     // `spec fork` / `spec import` can initialize target `--dir` if it doesn't have `.spec` yet
     if (cmd === 'fork' || cmd === 'import' || (cmd === 'pack' && (sub === 'import' || sub === 'fork'))) {
       const packFile = cmd === 'pack' ? rest[0] : sub;
@@ -470,7 +546,7 @@ export async function runCli(argv) {
         console.log(JSON.stringify(res, null, 2));
       } else {
         console.log(
-          `✅ 已导入子树包至 ${root}${res.prefix ? ` (ID 前缀: ${res.prefix})` : ''}：模块 ${res.imported_modules.length} 个 · 功能 ${res.imported_features.length} 项 · 状态流 ${res.imported_flows.length} 条 · 问题模板 ${res.imported_questions.length} 项`
+          `✅ 已导入子树包至 ${root}${res.prefix ? ` (ID 前缀: ${res.prefix})` : ''}：模块 ${res.imported_modules.length} 个 · 界面 ${(res.imported_screens || []).length} 个 · 功能 ${res.imported_features.length} 项 · 状态流 ${res.imported_flows.length} 条 · 问题模板 ${res.imported_questions.length} 项`
         );
       }
       return 0;
@@ -478,8 +554,56 @@ export async function runCli(argv) {
 
     if (cmd === 'req') {
       throw new Error(
-        'spec 1.0 已用两层产品模块树替代散装 req：请先运行 "spec mod set <M-ID> --title ..." 定义一级模块/界面，再运行 "spec feat set <F-ID> --parent <M-ID> --title ... --verify <命令>" 定义原子功能（已彻底移除 --files/--step/--tier）'
+        'spec 1.0 已用两层产品模块树替代散装 req：请先运行 "spec mod set <M-ID> --title ..." 定义一级模块，再运行 "spec feat set <F-ID> --parent <M-ID> --title ... --verify <命令>" 定义原子功能（已彻底移除 --files/--step/--tier）'
       );
+    }
+
+    if (cmd === 'apply') {
+      let root = '';
+      if (flags.dir && flags.init) {
+        root = path.resolve(String(flags.dir));
+        if (!hasSpecProject(root)) {
+          initDatabase(root);
+          if (!flags['no-git']) ensureGitRepo(root);
+        }
+      } else {
+        root = resolveRoot(flags);
+      }
+      recordActiveRepo(root);
+
+      const fileSpec =
+        flags.file !== undefined && flags.file !== true ? String(flags.file) : sub || '-';
+      let rawJson = '';
+      if (fileSpec === '-') {
+        rawJson = await readStdinUtf8();
+        if (!rawJson.trim()) {
+          throw new Error('spec apply 未读取到 JSON 内容（请通过 -f <file.json> 或标准输入管道传入）');
+        }
+      } else {
+        const absFile = path.resolve(fileSpec);
+        if (!fs.existsSync(absFile)) {
+          throw new Error(`批量图谱文件不存在: ${fileSpec}`);
+        }
+        rawJson = fs.readFileSync(absFile, 'utf8');
+      }
+
+      let parsedBatch;
+      try {
+        parsedBatch = JSON.parse(rawJson);
+      } catch (e) {
+        throw new Error(`spec apply JSON 解析失败: ${e.message}`);
+      }
+
+      const res = applySpecBatch(root, parsedBatch);
+      if (flags.json) {
+        console.log(JSON.stringify(res, null, 2));
+      } else {
+        const c = res.applied_counts;
+        console.log(
+          `✅ 已原子应用产品图谱：模块 ${c.modules} · 界面 ${c.screens} · 功能 ${c.features} · 状态流 ${c.flows} · 问题 ${c.questions}（已结清 ${c.resolved_questions}）｜ can_code=${res.can_code}`
+        );
+      }
+      return 0;
     }
 
     const root = resolveRoot(flags);
@@ -559,17 +683,66 @@ export async function runCli(argv) {
       throw new Error('用法: spec charter <set|show|clear> ...');
     }
 
-    if (cmd === 'mod' || cmd === 'module' || cmd === 'screen') {
-      const defaultKind = cmd === 'screen' ? 'screen' : undefined;
+    if (cmd === 'screen') {
+      if (sub === 'set') {
+        const id = rest[0];
+        const res = upsertScreen(root, {
+          id,
+          title: flags.title,
+          responsibility: flags.resp ?? flags.responsibility ?? flags.desc,
+          layout: flags.layout,
+          prototype: flags.prototype ?? flags.proto,
+          figma_url: flags.figma ?? flags['figma-url'],
+          features: splitCsv(flags.features ?? flags.feats),
+        });
+        if (flags.json) console.log(JSON.stringify(res, null, 2));
+        else {
+          console.log(
+            `${res.created ? '已新增' : '已更新'}界面(screen) ${res.id}: ${res.title}${res.prototype ? ` [原型: ${res.prototype}]` : ''}${res.figma_url ? ` [Figma: ${res.figma_url}]` : ''}`
+          );
+        }
+        return 0;
+      }
+      if (sub === 'rm') {
+        const id = rest[0];
+        const res = removeScreen(root, id, { force: Boolean(flags.force) });
+        if (flags.json) console.log(JSON.stringify(res, null, 2));
+        else {
+          console.log(
+            `已删除界面 ${res.removed}${res.removed_features.length ? `（级联移除功能: ${res.removed_features.join(', ')}）` : ''}`
+          );
+        }
+        return 0;
+      }
+      if (sub === 'ls' || !sub) {
+        const st = computeStatus(root, { includeGit: false });
+        const list = st.screens || [];
+        if (flags.json) console.log(JSON.stringify(list, null, 2));
+        else if (list.length === 0) console.log('暂无界面(screen)节点');
+        else {
+          for (const s of list) {
+            console.log(
+              `🖥️ ${s.id} [screen] ${s.title} (active ${s.green_count}/${s.active_count} 绿)${s.responsibility ? ` — ${s.responsibility}` : ''}${s.prototype ? ` | 原型: ${s.prototype}` : ''}${s.figma_url ? ` | Figma: ${s.figma_url}` : ''} | 功能: [${s.feature_ids.join(', ')}]`
+            );
+          }
+        }
+        return 0;
+      }
+      throw new Error('用法: spec screen <set|rm|ls> ...');
+    }
+
+    if (cmd === 'mod' || cmd === 'module') {
       if (sub === 'set') {
         const id = rest[0];
         const res = upsertModule(root, {
           id,
           title: flags.title,
-          kind: flags.kind ?? defaultKind,
+          kind: flags.kind,
           responsibility: flags.resp ?? flags.responsibility ?? flags.desc,
           layout: flags.layout,
           prototype: flags.prototype ?? flags.proto,
+          figma_url: flags.figma ?? flags['figma-url'],
+          features: splitCsv(flags.features ?? flags.feats),
         });
         if (flags.json) console.log(JSON.stringify(res, null, 2));
         else {
@@ -592,7 +765,7 @@ export async function runCli(argv) {
       }
       if (sub === 'ls' || !sub) {
         const st = computeStatus(root, { includeGit: false });
-        const filterKind = flags.kind || defaultKind;
+        const filterKind = flags.kind;
         const list = filterKind
           ? st.modules.filter((m) => m.kind === filterKind)
           : st.modules;
@@ -762,6 +935,7 @@ export async function runCli(argv) {
           positionalArg.includes('/') ||
           positionalArg.includes('\\'));
       const flagMods = splitCsv(flags.module ?? flags.modules ?? flags.mod) || [];
+      const flagScreens = splitCsv(flags.screen ?? flags.screens) || [];
       const posMods = positionalArg && !looksLikePath ? splitCsv(positionalArg) || [] : [];
       const modIds = Array.from(new Set([...flagMods, ...posMods]));
 
@@ -771,17 +945,26 @@ export async function runCli(argv) {
           ? String(positionalArg)
           : '';
       if (!outFile && !flags.json) {
+        const allRequested = [...modIds, ...flagScreens];
         const baseName =
-          modIds.length === 1 ? modIds[0] : modIds.length > 1 ? 'subtree' : 'project';
+          allRequested.length === 1
+            ? allRequested[0]
+            : allRequested.length > 1
+              ? 'subtree'
+              : 'project';
         outFile = `${baseName}.spec-pack.json`;
       }
 
-      const res = exportSpecPack(root, { moduleIds: modIds, outPath: outFile });
+      const res = exportSpecPack(root, {
+        moduleIds: modIds,
+        screenIds: flagScreens,
+        outPath: outFile,
+      });
       if (flags.json) {
         console.log(JSON.stringify(outFile ? res : res.pack, null, 2));
       } else {
         console.log(
-          `✅ 已导出纯净子树包 (${res.summary.scope}) -> ${res.out_path}\n   包含：模块/界面 ${res.summary.modules} 个 · 功能规则 ${res.summary.features} 项 · 状态流转 ${res.summary.flows} 条 · 问题模板 ${res.summary.questions} 项`
+          `✅ 已导出纯净子树包 (${res.summary.scope}) -> ${res.out_path}\n   包含：模块 ${res.summary.modules} 个 · 界面 ${res.summary.screens} 个 · 功能规则 ${res.summary.features} 项 · 状态流转 ${res.summary.flows} 条 · 问题模板 ${res.summary.questions} 项`
         );
         if (res.dropped_external_deps.length > 0) {
           console.log(
@@ -825,7 +1008,13 @@ export async function runCli(argv) {
 
     if (cmd === 'commit') {
       const msg = flags.message || sub || '';
-      const res = commitWave(root, { message: msg });
+      const res = commitWave(root, {
+        message: msg,
+        allowWarnings: Boolean(flags['allow-warnings']),
+      });
+      if (res.blocked_by_warnings) {
+        throw new Error(res.note);
+      }
       if (flags.json) {
         console.log(JSON.stringify(res, null, 2));
       } else if (res.committed) {
@@ -837,9 +1026,19 @@ export async function runCli(argv) {
     }
 
     if (cmd === 'db') {
+      if (flags.table === true) {
+        throw new Error('参数 --table 缺少数据表名称');
+      }
       const info = inspectDatabaseTables(root);
+      if (flags.table) {
+        const tableExists = info.tables.some((t) => t.name === String(flags.table));
+        if (!tableExists) {
+          const validTables = info.tables.map((t) => t.name).join(', ');
+          throw new Error(`未知数据表 "${flags.table}"（可选表：${validTables}）`);
+        }
+      }
       const filtered = flags.table
-        ? info.tables.filter((t) => t.name === flags.table)
+        ? info.tables.filter((t) => t.name === String(flags.table))
         : info.tables;
       if (flags.json) {
         console.log(JSON.stringify({ db_path: info.db_path, tables: filtered }, null, 2));

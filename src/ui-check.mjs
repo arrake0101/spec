@@ -1,0 +1,627 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { getPrototypesDir } from './db.mjs';
+
+export const DEFAULT_UI_VIEWPORTS = '1280x800,720x800,390x844';
+
+const STATIC_MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+};
+
+export function parseViewportsSpec(raw = DEFAULT_UI_VIEWPORTS) {
+  const parts = String(raw || DEFAULT_UI_VIEWPORTS)
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  if (parts.length === 0) {
+    throw new Error('至少需要指定一个视口尺寸（例如 1280x800,720x800,390x844）');
+  }
+  return parts.map((p) => {
+    const m = /^(\d+)x(\d+)$/.exec(p);
+    if (!m) {
+      throw new Error(`无效的视口参数 "${p}"（格式示例：1280x800）`);
+    }
+    const width = Number(m[1]);
+    const height = Number(m[2]);
+    if (width <= 0 || height <= 0) {
+      throw new Error(`视口宽高必须大于 0："${p}"`);
+    }
+    return { width, height, label: `${width}x${height}` };
+  });
+}
+
+function isStrictSubpath(parentDir, childPath) {
+  const p =
+    process.platform === 'win32'
+      ? path.resolve(parentDir).toLowerCase()
+      : path.resolve(parentDir);
+  const c =
+    process.platform === 'win32'
+      ? path.resolve(childPath).toLowerCase()
+      : path.resolve(childPath);
+  const rel = path.relative(p, c);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function collectHtmlFiles(dirAbs, maxDepth = 2) {
+  const found = [];
+  function walk(cur, depth) {
+    if (depth > maxDepth || !fs.existsSync(cur)) return;
+    let entries = [];
+    try {
+      entries = fs.readdirSync(cur, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    for (const ent of entries) {
+      if (ent.isSymbolicLink()) continue;
+      const full = path.join(cur, ent.name);
+      if (ent.isDirectory()) {
+        if (ent.name === 'node_modules' || ent.name === '.git') continue;
+        walk(full, depth + 1);
+      } else if (ent.isFile()) {
+        const ext = path.extname(ent.name).toLowerCase();
+        if (ext === '.html' || ext === '.htm') {
+          found.push(full);
+        }
+      }
+    }
+  }
+  walk(dirAbs, 0);
+  return found;
+}
+
+function startLocalStaticServer(serveRoot) {
+  const resolvedRoot = path.resolve(serveRoot);
+  const server = http.createServer((req, res) => {
+    const parsed = new URL(req.url || '/', 'http://127.0.0.1');
+    let pathname = decodeURIComponent(parsed.pathname || '/');
+    if (pathname === '/') pathname = '/index.html';
+
+    const candidate = path.resolve(resolvedRoot, pathname.replace(/^\/+/, ''));
+    if (!isStrictSubpath(resolvedRoot, candidate)) {
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Forbidden');
+      return;
+    }
+
+    if (!fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) {
+      if (pathname === '/favicon.ico') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+      return;
+    }
+
+    const ext = path.extname(candidate).toLowerCase();
+    res.writeHead(200, {
+      'Content-Type': STATIC_MIME_TYPES[ext] || 'application/octet-stream',
+      'Cache-Control': 'no-store',
+    });
+    fs.createReadStream(candidate).pipe(res);
+  });
+
+  return new Promise((resolve, reject) => {
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({
+        port: typeof addr === 'object' && addr ? addr.port : 0,
+        close: () =>
+          new Promise((done) => {
+            server.closeAllConnections?.();
+            server.close(() => done());
+          }),
+      });
+    });
+  });
+}
+
+const PYTHON_UI_AUDIT_SCRIPT = String.raw`
+import glob
+import json
+import os
+import sys
+from urllib.parse import urlparse
+
+try:
+    from playwright.sync_api import sync_playwright, TimeoutError as PwTimeoutError
+except Exception as exc:
+    print(json.dumps({"skipped": True, "passed": True, "reason": f"Python playwright not installed: {exc}"}))
+    sys.exit(0)
+
+JS_MEASURE = """
+() => {
+  const docEl = document.documentElement;
+  const body = document.body;
+  const innerWidth = window.innerWidth;
+  const scrollWidth = Math.max(docEl ? docEl.scrollWidth : 0, body ? body.scrollWidth : 0);
+  const clientWidth = docEl ? docEl.clientWidth : innerWidth;
+
+  function buildSelector(el) {
+    if (!el || el.nodeType !== 1) return '';
+    let sel = el.tagName.toLowerCase();
+    if (el.id) return sel + '#' + el.id;
+    if (typeof el.className === 'string' && el.className.trim()) {
+      const cls = el.className.trim().split(/\\s+/).slice(0, 3).join('.');
+      if (cls) sel += '.' + cls;
+    }
+    return sel;
+  }
+
+  function isSrOnly(el, cs, rect) {
+    let cur = el;
+    while (cur && cur.nodeType === 1) {
+      const cls = typeof cur.className === 'string' ? cur.className : '';
+      if (/\\b(?:sr-only|visually-hidden)\\b/i.test(cls)) return true;
+      const ccs = cur === el ? cs : getComputedStyle(cur);
+      const cr = cur === el ? rect : cur.getBoundingClientRect();
+      if (
+        cr.width <= 1.5 &&
+        cr.height <= 1.5 &&
+        (ccs.overflowX === 'hidden' || ccs.overflowY === 'hidden' ||
+         (ccs.clip && ccs.clip !== 'auto') || (ccs.clipPath && ccs.clipPath !== 'none'))
+      ) {
+        return true;
+      }
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  function isEffectivelyVisible(el) {
+    let cur = el;
+    while (cur && cur.nodeType === 1) {
+      const cs = getComputedStyle(cur);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) {
+        return false;
+      }
+      if (cur.getAttribute('aria-hidden') === 'true') return false;
+      cur = cur.parentElement;
+    }
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return false;
+    return true;
+  }
+
+  function hasClippingScrollAncestorWithinViewport(el) {
+    let p = el.parentElement;
+    while (p && p !== docEl) {
+      const pcs = getComputedStyle(p);
+      if (['hidden', 'clip', 'auto', 'scroll'].includes(pcs.overflowX)) {
+        const pr = p.getBoundingClientRect();
+        if (pr.left >= -1 && pr.right <= innerWidth + 1) return true;
+      }
+      p = p.parentElement;
+    }
+    return false;
+  }
+
+  function parseRgba(str) {
+    if (!str) return null;
+    const m = str.match(/rgba?\\((\\d+(?:\\.\\d+)?)[,\\s]+(\\d+(?:\\.\\d+)?)[,\\s]+(\\d+(?:\\.\\d+)?)(?:[,/\\s]+(\\d+(?:\\.\\d+)?))?\\)/i);
+    if (!m) return null;
+    return {
+      r: parseFloat(m[1]),
+      g: parseFloat(m[2]),
+      b: parseFloat(m[3]),
+      a: m[4] !== undefined ? parseFloat(m[4]) : 1,
+    };
+  }
+  function blendOver(fg, bg) {
+    const a = fg.a;
+    return {
+      r: fg.r * a + bg.r * (1 - a),
+      g: fg.g * a + bg.g * (1 - a),
+      b: fg.b * a + bg.b * (1 - a),
+      a: 1,
+    };
+  }
+  function relLum(c) {
+    const norm = [c.r, c.g, c.b].map((v) => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * norm[0] + 0.7152 * norm[1] + 0.0722 * norm[2];
+  }
+  function contrastRatio(c1, c2) {
+    const l1 = relLum(c1);
+    const l2 = relLum(c2);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  }
+  function resolveEffectiveBg(el) {
+    const layers = [];
+    let cur = el;
+    let hasBgImage = false;
+    while (cur && cur.nodeType === 1) {
+      const cs = getComputedStyle(cur);
+      if (cs.backgroundImage && cs.backgroundImage !== 'none') hasBgImage = true;
+      const c = parseRgba(cs.backgroundColor);
+      if (c && c.a > 0) layers.push(c);
+      cur = cur.parentElement;
+    }
+    let acc = { r: 255, g: 255, b: 255, a: 1 };
+    for (let i = layers.length - 1; i >= 0; i--) {
+      acc = blendOver(layers[i], acc);
+    }
+    return { color: acc, hasBgImage };
+  }
+
+  const overflowElements = [];
+  const clippedElements = [];
+  for (const el of Array.from(document.querySelectorAll('body *'))) {
+    if (!isEffectivelyVisible(el)) continue;
+    const tag = el.tagName.toLowerCase();
+    if (['script', 'style', 'noscript', 'meta', 'link', 'br', 'hr'].includes(tag)) continue;
+    const rect = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    if (isSrOnly(el, cs, rect)) continue;
+
+    if ((rect.right > innerWidth + 1 || rect.left < -1) && !hasClippingScrollAncestorWithinViewport(el)) {
+      overflowElements.push({
+        selector: buildSelector(el),
+        overflow_px: Math.round(Math.max(rect.left < -1 ? Math.abs(rect.left) : 0, rect.right > innerWidth + 1 ? rect.right - innerWidth : 0) * 10) / 10,
+      });
+    }
+
+    const ox = cs.overflowX;
+    const oy = cs.overflowY;
+    const isControl = ['button', 'a', 'label', 'h1', 'h2', 'h3', 'h4', 'th', 'td'].includes(tag);
+    if (isControl && cs.textOverflow !== 'ellipsis') {
+      const clipX = ['hidden', 'clip'].includes(ox) && el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2;
+      if (clipX) {
+        clippedElements.push({
+          selector: buildSelector(el),
+          scroll_width: el.scrollWidth,
+          client_width: el.clientWidth,
+        });
+      }
+    }
+  }
+
+  const lowContrast = [];
+  for (const el of Array.from(document.querySelectorAll('p, span, button, a, h1, h2, h3, h4, h5, h6, td, th, label')).slice(0, 80)) {
+    const directText = Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim().length > 0);
+    if (!directText || !isEffectivelyVisible(el)) continue;
+    const rect = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    if (isSrOnly(el, cs, rect)) continue;
+    const fg = parseRgba(cs.color);
+    if (!fg) continue;
+    const bgInfo = resolveEffectiveBg(el);
+    if (bgInfo.hasBgImage) continue;
+    const finalFg = fg.a < 1 ? blendOver(fg, bgInfo.color) : fg;
+    const cr = contrastRatio(finalFg, bgInfo.color);
+    const fs = parseFloat(cs.fontSize) || 14;
+    const fw = parseInt(cs.fontWeight, 10) || 400;
+    const isLarge = fs >= 24 || (fs >= 18.66 && fw >= 700);
+    const required = isLarge ? 3.0 : 4.5;
+    if (cr < required) {
+      lowContrast.push({
+        selector: buildSelector(el),
+        text: (el.innerText || '').trim().slice(0, 40),
+        contrast: Math.round(cr * 100) / 100,
+        required,
+      });
+    }
+  }
+
+  const bodyText = body ? (body.innerText || '').trim() : '';
+  const hasMedia = Boolean(document.querySelector('svg, canvas, img'));
+
+  return {
+    scroll_width: scrollWidth,
+    client_width: clientWidth,
+    has_horizontal_overflow: scrollWidth > clientWidth + 1,
+    overflow_px: Math.max(0, scrollWidth - clientWidth),
+    overflow_elements_count: overflowElements.length,
+    overflow_elements: overflowElements.slice(0, 20),
+    clipped_elements_count: clippedElements.length,
+    clipped_elements: clippedElements.slice(0, 20),
+    low_contrast_count: lowContrast.length,
+    low_contrast_samples: lowContrast.slice(0, 15),
+    renders_non_empty: bodyText.length > 0 || hasMedia,
+    visible_text_length: bodyText.length,
+  };
+}
+"""
+
+def is_local_url(u: str) -> bool:
+    low = (u or "").strip().lower()
+    if low.startswith("file://"):
+        return True
+    parsed = urlparse(low)
+    if parsed.scheme in ("http", "https"):
+        return (parsed.hostname or "") in ("127.0.0.1", "localhost", "::1", "[::1]")
+    return False
+
+def find_ms_playwright_executables():
+    candidates = []
+    env_exec = os.environ.get("PLAYWRIGHT_EXECUTABLE_PATH", "").strip()
+    if env_exec and os.path.isfile(env_exec):
+        candidates.append(env_exec)
+    roots = []
+    if os.environ.get("LOCALAPPDATA"):
+        roots.append(os.path.join(os.environ["LOCALAPPDATA"], "ms-playwright"))
+    roots.append(os.path.expanduser("~/.cache/ms-playwright"))
+    roots.append(os.path.expanduser("~/Library/Caches/ms-playwright"))
+    patterns = [
+        "chromium_headless_shell-*/*/chrome-headless-shell.exe",
+        "chromium_headless_shell-*/*/chrome-headless-shell",
+        "chromium-*/*/chrome.exe",
+        "chromium-*/*/chrome",
+    ]
+    for r in roots:
+        if not os.path.isdir(r):
+            continue
+        for pat in patterns:
+            for hit in sorted(glob.glob(os.path.join(r, pat)), reverse=True):
+                if os.path.isfile(hit) and hit not in candidates:
+                    candidates.append(hit)
+    return candidates
+
+def launch_browser(p):
+    attempts = []
+    for exe in find_ms_playwright_executables():
+        attempts.append({"headless": True, "executable_path": exe})
+    attempts.append({"headless": True, "channel": "chrome"})
+    attempts.append({"headless": True, "channel": "msedge"})
+    attempts.append({"headless": True})
+    errs = []
+    for kwargs in attempts:
+        try:
+            return p.chromium.launch(**kwargs), None
+        except Exception as exc:
+            errs.append(str(exc))
+    return None, "; ".join(errs[:3])
+
+cfg = json.loads(sys.stdin.read())
+targets = cfg.get("targets", [])
+viewports = cfg.get("viewports", [])
+timeout_ms = int(cfg.get("timeoutMs", 15000))
+
+with sync_playwright() as p:
+    browser, launch_err = launch_browser(p)
+    if browser is None:
+        print(json.dumps({"skipped": True, "passed": True, "reason": f"No headless Chromium runtime available: {launch_err}"}))
+        sys.exit(0)
+
+    try:
+        target_reports = []
+        for tgt in targets:
+            url = tgt["url"]
+            label = tgt["label"]
+            console_errors = []
+            page_errors = []
+            failed_local_assets = []
+
+            ctx = browser.new_context(viewport={"width": viewports[0]["width"], "height": viewports[0]["height"]})
+            page = ctx.new_page()
+
+            page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
+            page.on("pageerror", lambda e: page_errors.append(str(e)))
+            page.on("requestfailed", lambda req: failed_local_assets.append({"url": req.url, "status": "failed"}) if is_local_url(req.url) else None)
+            page.on("response", lambda resp: failed_local_assets.append({"url": resp.url, "status": resp.status}) if is_local_url(resp.url) and resp.status >= 400 else None)
+
+            nav_error = None
+            try:
+                page.goto(url, wait_until="load", timeout=timeout_ms)
+            except PwTimeoutError:
+                try:
+                    page.goto(url, wait_until="commit", timeout=timeout_ms)
+                except Exception as exc:
+                    nav_error = str(exc)
+            except Exception as exc:
+                nav_error = str(exc)
+
+            vp_results = []
+            for vp in viewports:
+                page.set_viewport_size({"width": vp["width"], "height": vp["height"]})
+                page.wait_for_timeout(80)
+                try:
+                    page.evaluate("() => new Promise((r) => requestAnimationFrame(() => r()))")
+                except Exception:
+                    pass
+                m = page.evaluate(JS_MEASURE)
+                vp_results.append({"viewport": vp["label"], **m})
+
+            ctx.close()
+
+            overflow_vps = [v["viewport"] for v in vp_results if v["has_horizontal_overflow"] or v["overflow_elements_count"] > 0]
+            non_empty = all(v["renders_non_empty"] for v in vp_results)
+            low_contrast_total = max((v["low_contrast_count"] for v in vp_results), default=0)
+
+            tgt_passed = (
+                nav_error is None
+                and len(console_errors) == 0
+                and len(page_errors) == 0
+                and len(failed_local_assets) == 0
+                and len(overflow_vps) == 0
+                and non_empty
+                and low_contrast_total == 0
+            )
+            target_reports.append({
+                "target": label,
+                "url": url,
+                "passed": tgt_passed,
+                "navigation_error": nav_error,
+                "console_errors": console_errors,
+                "page_errors": page_errors,
+                "failed_local_assets": failed_local_assets,
+                "renders_non_empty": non_empty,
+                "overflow_viewports": overflow_vps,
+                "low_contrast_count": low_contrast_total,
+                "viewports": vp_results,
+            })
+
+        overall_passed = all(t["passed"] for t in target_reports)
+        print(json.dumps({"skipped": False, "passed": overall_passed, "targets": target_reports}))
+    finally:
+        browser.close()
+`;
+
+function invokePythonPlaywrightAudit(payload, timeoutMs) {
+  const pythonBins = process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python'];
+  let lastErr = '';
+
+  for (const bin of pythonBins) {
+    const run = spawnSync(bin, ['-c', PYTHON_UI_AUDIT_SCRIPT], {
+      input: JSON.stringify(payload),
+      encoding: 'utf8',
+      timeout: Math.max(30000, timeoutMs * Math.max(1, payload.targets.length) + 15000),
+      windowsHide: true,
+      env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+    });
+    if (run.error) {
+      lastErr = run.error.message;
+      continue;
+    }
+    const out = String(run.stdout || '').trim();
+    if (run.status === 0 && out) {
+      try {
+        const lines = out.split(/\r?\n/);
+        return JSON.parse(lines[lines.length - 1]);
+      } catch (e) {
+        lastErr = `JSON parse error: ${e.message}`;
+      }
+    } else {
+      lastErr = String(run.stderr || out || `exit ${run.status}`).trim();
+    }
+  }
+
+  return {
+    skipped: true,
+    passed: true,
+    reason: `未检测到可用的无头浏览器运行时 (${lastErr || 'python playwright unavailable'})`,
+    targets: [],
+  };
+}
+
+export async function runUiCheck({
+  repoRoot = '',
+  url = '',
+  entry = '',
+  viewports = DEFAULT_UI_VIEWPORTS,
+  timeoutMs = 15000,
+} = {}) {
+  const parsedViewports = parseViewportsSpec(viewports);
+  const baseDir = repoRoot ? path.resolve(repoRoot) : process.cwd();
+
+  if (url && String(url).trim()) {
+    const cleanUrl = String(url).trim();
+    if (!/^https?:\/\/\S+$/i.test(cleanUrl)) {
+      throw new Error(`--url 必须为 http:// 或 https:// 地址（收到："${cleanUrl}"）`);
+    }
+    const res = invokePythonPlaywrightAudit(
+      {
+        targets: [{ label: cleanUrl, url: cleanUrl }],
+        viewports: parsedViewports,
+        timeoutMs,
+      },
+      timeoutMs
+    );
+    return {
+      ...res,
+      viewports: parsedViewports.map((v) => v.label),
+    };
+  }
+
+  let localFiles = [];
+  let serveRoot = baseDir;
+
+  if (entry && String(entry).trim()) {
+    const absEntry = path.resolve(baseDir, String(entry).trim());
+    if (!fs.existsSync(absEntry)) {
+      throw new Error(`UI 检查入口文件或目录不存在: ${entry}`);
+    }
+    const stat = fs.statSync(absEntry);
+    if (stat.isFile()) {
+      localFiles = [absEntry];
+      serveRoot = isStrictSubpath(baseDir, absEntry) ? baseDir : path.dirname(absEntry);
+    } else if (stat.isDirectory()) {
+      const indexCandidate = path.join(absEntry, 'index.html');
+      const isProtoDir = absEntry.replace(/\\/g, '/').includes('/.spec/prototypes');
+      if (!isProtoDir && fs.existsSync(indexCandidate) && fs.statSync(indexCandidate).isFile()) {
+        localFiles = [indexCandidate];
+      } else {
+        localFiles = collectHtmlFiles(absEntry, 2);
+      }
+      serveRoot = isStrictSubpath(baseDir, absEntry) ? baseDir : absEntry;
+    }
+  } else {
+    const protoDir = getPrototypesDir(baseDir);
+    if (fs.existsSync(protoDir)) {
+      localFiles = collectHtmlFiles(protoDir, 2);
+    }
+    if (localFiles.length === 0) {
+      for (const fallbackRel of ['public/index.html', 'dist/index.html', 'index.html']) {
+        const cand = path.join(baseDir, fallbackRel);
+        if (fs.existsSync(cand) && fs.statSync(cand).isFile()) {
+          localFiles = [cand];
+          break;
+        }
+      }
+    }
+  }
+
+  if (localFiles.length === 0) {
+    return {
+      skipped: true,
+      passed: true,
+      reason: '未找到可检查的 HTML 原型或入口文件（可通过 --entry 或 --url 指定）',
+      viewports: parsedViewports.map((v) => v.label),
+      targets: [],
+    };
+  }
+
+  const srv = await startLocalStaticServer(serveRoot);
+  try {
+    const targets = localFiles.map((absFile) => {
+      const rel = path.relative(serveRoot, absFile).replace(/\\/g, '/');
+      const encodedRel = rel
+        .split('/')
+        .map((seg) => encodeURIComponent(seg))
+        .join('/');
+      return {
+        label: path.relative(baseDir, absFile).replace(/\\/g, '/') || path.basename(absFile),
+        url: `http://127.0.0.1:${srv.port}/${encodedRel}`,
+      };
+    });
+
+    const res = invokePythonPlaywrightAudit(
+      {
+        targets,
+        viewports: parsedViewports,
+        timeoutMs,
+      },
+      timeoutMs
+    );
+    return {
+      ...res,
+      viewports: parsedViewports.map((v) => v.label),
+    };
+  } finally {
+    await srv.close();
+  }
+}

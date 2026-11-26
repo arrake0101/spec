@@ -1,7 +1,7 @@
 {
   "name": "spec-cli",
   "version": "1.0.0",
-  "description": "spec 1.0 — 极简四块产品图谱 · 原型草图内嵌预览 · 验证去重与分波存档 · 子树导出与 Fork 工作台",
+  "description": "spec 1.0 — 极简四块产品图谱 · 看板优先三视图工作台 · 多变体原型等比缩放预览 · 验证去重与分波存档 · 子树 Fork",
   "type": "module",
   "bin": {
     "spec": "./bin/spec.mjs"
@@ -10,16 +10,13 @@
     "dev:ui": "vite",
     "build:ui": "vite build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test tests/spec.test.mjs"
+    "test": "node --no-warnings=ExperimentalWarning --test tests/spec.test.mjs"
   },
   "engines": {
     "node": ">=22.5.0"
   },
   "devDependencies": {
     "@base-ui/react": "^1.9.0",
-    "@dnd-kit/core": "^6.3.1",
-    "@dnd-kit/sortable": "^10.0.0",
-    "@dnd-kit/utilities": "^3.2.2",
     "@tailwindcss/vite": "^4.3.5",
     "@types/dagre": "^0.7.52",
     "@types/node": "^22.15.3",
@@ -35,7 +32,6 @@
     "react-dom": "^19.1.0",
     "tailwind-merge": "^3.7.1",
     "tailwindcss": "^4.3.5",
-    "tunnel-rat": "^0.1.2",
     "typescript": "^5.8.3",
     "vite": "^6.3.5"
   }

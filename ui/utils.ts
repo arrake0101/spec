@@ -1,5 +1,13 @@
 import type { BadgeProps } from '@/components/ui/badge';
-import type { CharterForm, FeatureItem, FeaturePlan, FeatureState, ModuleItem } from './types';
+import type {
+  CharterForm,
+  FeatureItem,
+  FeaturePlan,
+  FeatureState,
+  ModuleItem,
+  ProjectState,
+  ScreenItem,
+} from './types';
 
 export type BadgeVariant = NonNullable<BadgeProps['variant']>;
 
@@ -116,13 +124,13 @@ export const FORM_META: Record<CharterForm, { label: string; badge: string }> = 
 
 const MODULE_PALETTE = [
   '#3b82f6',
-  '#8b5cf6',
-  '#06b6d4',
-  '#ec4899',
-  '#14b8a6',
-  '#eab308',
-  '#f97316',
-  '#6366f1',
+  '#0d9488',
+  '#0284c7',
+  '#d97706',
+  '#059669',
+  '#e11d48',
+  '#ea580c',
+  '#4f46e5',
 ];
 
 export function getModuleColor(moduleId: string): string {
@@ -133,40 +141,49 @@ export function getModuleColor(moduleId: string): string {
   return MODULE_PALETTE[Math.abs(hash) % MODULE_PALETTE.length];
 }
 
-export function collectAncestors(features: FeatureItem[], targetId: string | null): Set<string> {
-  const out = new Set<string>();
-  if (!targetId) return out;
-  const map = new Map(features.map((f) => [f.id, f]));
-  function walk(id: string) {
-    const item = map.get(id);
-    if (!item) return;
-    for (const d of item.deps) {
-      if (map.has(d) && !out.has(d)) {
-        out.add(d);
-        walk(d);
-      }
-    }
+export function resolveProjectScreens(project: ProjectState): ScreenItem[] {
+  if (Array.isArray(project.screens) && project.screens.length > 0) {
+    return project.screens;
   }
-  walk(targetId);
-  return out;
+  return project.modules
+    .filter((m) => m.kind === 'screen')
+    .map((m) => ({
+      id: m.id,
+      title: m.title,
+      responsibility: m.responsibility,
+      layout: m.layout,
+      prototype: m.prototype,
+      prototype_exists: m.prototype_exists,
+      figma_url: m.figma_url || '',
+      variants: m.variants || [],
+      tokens_css_exists: Boolean(m.tokens_css_exists ?? project.tokens_css_exists),
+      created_at: m.created_at,
+      updated_at: m.updated_at,
+      feature_ids: m.feature_ids,
+      active_count: m.active_count,
+      green_count: m.green_count,
+      later_count: m.later_count,
+      cut_count: m.cut_count,
+      blocking_questions: m.blocking_questions,
+      added_commit_index: m.added_commit_index,
+      added_commit_sha: m.added_commit_sha,
+      in_current_wave: m.in_current_wave,
+    }));
 }
 
-export function collectDescendants(features: FeatureItem[], targetId: string | null): Set<string> {
+export function getFeatureScreenIds(feature: FeatureItem, screens: ScreenItem[]): string[] {
   const out = new Set<string>();
-  if (!targetId) return out;
-  const map = new Map(features.map((f) => [f.id, f]));
-  function walk(id: string) {
-    const item = map.get(id);
-    if (!item) return;
-    for (const next of item.dependents) {
-      if (map.has(next) && !out.has(next)) {
-        out.add(next);
-        walk(next);
-      }
+  if (Array.isArray(feature.screen_ids)) {
+    for (const sid of feature.screen_ids) {
+      if (sid) out.add(sid);
     }
   }
-  walk(targetId);
-  return out;
+  for (const scr of screens) {
+    if (scr.id === feature.parent_id || scr.feature_ids.includes(feature.id)) {
+      out.add(scr.id);
+    }
+  }
+  return Array.from(out);
 }
 
 export function formatShortTime(iso: string | null | undefined): string {
@@ -183,7 +200,7 @@ export function formatShortTime(iso: string | null | undefined): string {
 }
 
 export function getNodeOriginMeta(
-  node: Pick<FeatureItem | ModuleItem, 'added_commit_index'>,
+  node: Pick<FeatureItem | ModuleItem | ScreenItem, 'added_commit_index'>,
   gitEnabled = true
 ): { text: string; isNew: boolean } | null {
   if (!gitEnabled) return null;
