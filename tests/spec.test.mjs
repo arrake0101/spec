@@ -518,6 +518,13 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
       layout: '单栏居中',
       prototype: '.spec/prototypes/demo.html',
     });
+    upsertModule(snapDir, {
+      id: 'S_OVERLAY',
+      kind: 'screen',
+      title: '状态覆盖层',
+      layout: '全屏半透明遮罩居中卡片',
+      prototype: '.spec/prototypes/overlay.html',
+    });
     upsertFeature(snapDir, {
       id: 'F_SNAP',
       parent_id: 'S_PROTO',
@@ -525,6 +532,11 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
       verify_cmd: 'node -e "process.exit(0)"',
     });
     writeDiskFile(snapDir, '.spec/prototypes/demo.html', '<main>Hello Prototype</main>');
+    writeDiskFile(
+      snapDir,
+      '.spec/prototypes/overlay.html',
+      '<section id="overlay">Overlay State Card</section>'
+    );
 
     // Delete state.db* to simulate fresh `git clone`
     for (const f of fs.readdirSync(path.join(snapDir, '.spec'))) {
@@ -612,15 +624,29 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
       const stJson = await stateRes.json();
       assert.equal(stJson.modules[0].id, 'S_PROTO');
       assert.equal(stJson.modules[0].prototype_exists, true);
+      assert.equal(stJson.modules[1].id, 'S_OVERLAY');
+      assert.equal(stJson.modules[1].prototype_exists, true);
 
-      // Valid prototype JSON + raw HTML fetch
+      // Valid prototype JSON + multi-screen distinct prototype switching + raw HTML fetch
       const protoJsonRes = await fetch(
         `http://127.0.0.1:${srv.port}/api/prototype?path=.spec/prototypes/demo.html`
       );
       assert.equal(protoJsonRes.status, 200);
       const protoJson = await protoJsonRes.json();
       assert.equal(protoJson.exists, true);
+      assert.equal(protoJson.path, '.spec/prototypes/demo.html');
       assert.match(protoJson.content, /Hello Prototype/);
+      assert.doesNotMatch(protoJson.content, /Overlay State Card/);
+
+      const overlayJsonRes = await fetch(
+        `http://127.0.0.1:${srv.port}/api/prototype?repo=${encodeURIComponent(snapDir)}&path=.spec/prototypes/overlay.html`
+      );
+      assert.equal(overlayJsonRes.status, 200);
+      const overlayJson = await overlayJsonRes.json();
+      assert.equal(overlayJson.exists, true);
+      assert.equal(overlayJson.path, '.spec/prototypes/overlay.html');
+      assert.match(overlayJson.content, /Overlay State Card/);
+      assert.doesNotMatch(overlayJson.content, /Hello Prototype/);
 
       const protoRawRes = await fetch(
         `http://127.0.0.1:${srv.port}/api/prototype?path=demo.html&raw=1`

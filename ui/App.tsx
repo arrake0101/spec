@@ -36,7 +36,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { DetailDrawer } from './components/DetailDrawer';
-import type { ProjectState, StateApiEnvelope } from './types';
+import type { FocusScreenRequest, ProjectState, StateApiEnvelope } from './types';
 import { sidecarFetch } from './utils';
 import { VIEW_REGISTRY } from './viewRegistry';
 
@@ -87,7 +87,8 @@ export function App() {
 
   const [activeViewId, setActiveViewId] = useState<string>('blueprint');
   const [selectedFeatureId, setSelectedFeatureId] = useState<string | null>(null);
-  const [focusedScreenId, setFocusedScreenId] = useState<string | null>(null);
+  const [focusScreenRequest, setFocusScreenRequest] = useState<FocusScreenRequest | null>(null);
+  const focusScreenSeqRef = useRef<number>(0);
   const [drawerCollapsed, setDrawerCollapsed] = useState<boolean>(false);
   const [waveFilter, setWaveFilter] = useState<string>('all');
   const [liveConnected, setLiveConnected] = useState<boolean>(true);
@@ -202,7 +203,7 @@ export function App() {
           setProject((prev) => {
             if (prev && prev.repo_root !== data.repo_root) {
               setSelectedFeatureId(null);
-              setFocusedScreenId(null);
+              setFocusScreenRequest(null);
               setWaveFilter('all');
             }
             return data as ProjectState;
@@ -241,7 +242,15 @@ export function App() {
   };
 
   const handleJumpToScreen = (screenId: string) => {
-    setFocusedScreenId(screenId);
+    if (screenId) {
+      focusScreenSeqRef.current += 1;
+      setFocusScreenRequest({
+        screenId,
+        seq: focusScreenSeqRef.current,
+      });
+    } else {
+      setFocusScreenRequest(null);
+    }
     setActiveViewId('screens_flows');
   };
 
@@ -572,7 +581,10 @@ export function App() {
         {/* 3-View Navigation Subbar */}
         <nav className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/25 px-3 py-1.5">
           <Tabs
-            onValueChange={(val) => setActiveViewId(String(val))}
+            onValueChange={(val) => {
+              setFocusScreenRequest(null);
+              setActiveViewId(String(val));
+            }}
             value={activeView.id}
           >
             <TabsList className="max-w-full flex-wrap" size="sm">
@@ -629,8 +641,11 @@ export function App() {
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           <main className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
             <ActiveViewComponent
-              focusedScreenId={focusedScreenId}
-              onJumpToBlueprint={() => setActiveViewId('blueprint')}
+              focusScreenRequest={focusScreenRequest}
+              onJumpToBlueprint={() => {
+                setFocusScreenRequest(null);
+                setActiveViewId('blueprint');
+              }}
               onJumpToScreen={handleJumpToScreen}
               onSelectFeature={handleSelectFeature}
               onWaveFilterChange={setWaveFilter}

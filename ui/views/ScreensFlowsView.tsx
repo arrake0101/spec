@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ReactFlow,
   Background,
@@ -311,11 +311,23 @@ const VIEWPORT_OPTIONS: { value: ViewportPreset; label: string }[] = [
   { value: '390px', label: '移动 390' },
 ];
 
+function normalizeProtoPath(raw: string): string {
+  const cleaned = raw.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
+  if (!cleaned) return '';
+  if (cleaned.startsWith('.spec/prototypes/')) return cleaned;
+  if (cleaned.startsWith('prototypes/')) return `.spec/${cleaned}`;
+  return `.spec/prototypes/${cleaned}`;
+}
+
+function normalizeRepoKey(raw: string): string {
+  return raw.trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
 export function ScreensFlowsView({
   project,
   selectedFeatureId,
   onSelectFeature,
-  focusedScreenId,
+  focusScreenRequest,
   theme = 'light',
 }: ViewProps) {
   const screenModules = useMemo(
@@ -323,26 +335,56 @@ export function ScreensFlowsView({
     [project.modules]
   );
 
-  const [selectedScreenId, setSelectedScreenId] = useState<string>(
-    () => focusedScreenId || screenModules[0]?.id || ''
+  const [selectedScreenId, setSelectedScreenId] = useState<string>(() =>
+    focusScreenRequest?.screenId &&
+    screenModules.some((s) => s.id === focusScreenRequest.screenId)
+      ? focusScreenRequest.screenId
+      : screenModules[0]?.id || ''
   );
+  const lastHandledSeqRef = useRef<number>(focusScreenRequest?.seq ?? 0);
   const [protoWidth, setProtoWidth] = useState<ViewportPreset>('100%');
   const [showProtoSource, setShowProtoSource] = useState<boolean>(false);
   const [reloadNonce, setReloadNonce] = useState<number>(0);
   const [protoData, setProtoData] = useState<PrototypePayload | null>(null);
   const [protoLoading, setProtoLoading] = useState<boolean>(false);
 
+  // 1) Explicit jump effect: runs ONLY when a new focusScreenRequest.seq arrives!
   useEffect(() => {
-    if (focusedScreenId && screenModules.some((s) => s.id === focusedScreenId)) {
-      setSelectedScreenId(focusedScreenId);
-    } else if (!screenModules.some((s) => s.id === selectedScreenId)) {
+    if (!focusScreenRequest) {
+      lastHandledSeqRef.current = 0;
+      return;
+    }
+    if (focusScreenRequest.seq === lastHandledSeqRef.current) return;
+    lastHandledSeqRef.current = focusScreenRequest.seq;
+    if (
+      focusScreenRequest.screenId &&
+      screenModules.some((s) => s.id === focusScreenRequest.screenId)
+    ) {
+      setSelectedScreenId(focusScreenRequest.screenId);
+    }
+  }, [focusScreenRequest, screenModules]);
+
+  // 2) Validity fallback effect: ONLY falls back if current selectedScreenId no longer exists
+  useEffect(() => {
+    if (!screenModules.some((s) => s.id === selectedScreenId)) {
       setSelectedScreenId(screenModules[0]?.id || '');
     }
-  }, [focusedScreenId, screenModules, selectedScreenId]);
+  }, [screenModules, selectedScreenId]);
 
   const activeScreen = useMemo(
     () => screenModules.find((s) => s.id === selectedScreenId) || screenModules[0] || null,
     [screenModules, selectedScreenId]
+  );
+
+  const activeProtoData = useMemo(
+    () =>
+      protoData &&
+      activeScreen?.prototype &&
+      normalizeRepoKey(protoData.repo_root || '') === normalizeRepoKey(project.repo_root || '') &&
+      normalizeProtoPath(protoData.path) === normalizeProtoPath(activeScreen.prototype)
+        ? protoData
+        : null,
+    [protoData, activeScreen, project.repo_root]
   );
 
   // Preserve exact Sidecar-compatible sidecarFetch('/api/prototype?...') + srcDoc logic!
@@ -925,18 +967,18 @@ export function ScreensFlowsView({
                       </code>{' '}
                       关联）。
                     </div>
-                  ) : protoLoading && !protoData ? (
+                  ) : !activeProtoData || (protoLoading && !activeProtoData.exists) ? (
                     <div className="p-8 text-center text-muted-foreground text-xs">
                       正在读取静态原型草图…
                     </div>
-                  ) : !protoData?.exists ? (
+                  ) : !activeProtoData.exists ? (
                     <div className="p-6 text-center text-muted-foreground text-xs">
                       原型文件 <code className="font-mono">{activeScreen.prototype}</code> 尚未在磁盘生成。
-                      {protoData?.error ? `（${protoData.error}）` : ''}
+                      {activeProtoData.error ? `（${activeProtoData.error}）` : ''}
                     </div>
                   ) : showProtoSource ? (
                     <pre className="m-0 max-h-[440px] overflow-auto bg-card p-3.5 font-mono text-[11.5px] text-foreground whitespace-pre-wrap">
-                      {protoData.content}
+                      {activeProtoData.content}
                     </pre>
                   ) : (
                     <div className="flex flex-col items-center gap-2 p-3">
@@ -946,17 +988,17 @@ export function ScreensFlowsView({
                       >
                         <iframe
                           className="block size-full border-0"
-                          key={`${activeScreen.id}-${protoData.updated_at}-${reloadNonce}`}
+                          key={`${activeScreen.id}-${activeProtoData.path}-${activeProtoData.updated_at}-${reloadNonce}`}
                           sandbox="allow-scripts allow-forms"
-                          srcDoc={protoData.rendered_content || protoData.content}
+                          srcDoc={activeProtoData.rendered_content || activeProtoData.content}
                           title={`原型预览: ${activeScreen.title}`}
                         />
                       </div>
                       <div className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
                         <Lock className="size-3" />
                         <span>
-                          沙箱隔离预览：{protoData.path} · 更新于{' '}
-                          {formatShortTime(protoData.updated_at)}
+                          沙箱隔离预览：{activeProtoData.path} · 更新于{' '}
+                          {formatShortTime(activeProtoData.updated_at)}
                         </span>
                       </div>
                     </div>

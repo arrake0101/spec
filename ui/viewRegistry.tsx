@@ -8,7 +8,7 @@ export const VIEW_REGISTRY: ViewDefinition[] = [
   {
     id: 'blueprint',
     label: '产品蓝图',
-    subtitle: '产品总纲 Charter · Module/Screen → Feature 两层产品树 · 依赖拓扑',
+    subtitle: 'Charter → Module/Screen → Feature 大纲树 · 导图树 · 依赖拓扑',
     icon: MapIcon,
     component: BlueprintView,
   },

@@ -205,12 +205,17 @@ declare global {
   }
 }
 
+export interface FocusScreenRequest {
+  screenId: string;
+  seq: number;
+}
+
 export interface ViewProps {
   project: ProjectState;
   visibleFeatures: FeatureItem[];
   selectedFeatureId: string | null;
   onSelectFeature: (id: string | null) => void;
-  focusedScreenId?: string | null;
+  focusScreenRequest?: FocusScreenRequest | null;
   onJumpToScreen?: (screenId: string) => void;
   onJumpToBlueprint?: () => void;
   theme?: 'light' | 'dark';
