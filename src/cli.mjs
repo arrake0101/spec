@@ -547,8 +547,23 @@ export async function runCli(argv) {
       } else {
         for (const t of res.targets) {
           console.log(
-            `${t.passed ? '✅' : '🔴'} ${t.target} [溢出视口: ${t.overflow_viewports.join(', ') || '0'} · JS错误: ${t.console_errors.length + t.page_errors.length} · 断链: ${t.failed_local_assets.length} · 低对比度: ${t.low_contrast_count}]`
+            `${t.passed ? '✅' : '🔴'} ${t.target} [溢出视口: ${t.overflow_viewports.join(', ') || '0'} · JS错误: ${t.console_errors.length + t.page_errors.length} · 断链: ${t.failed_local_assets.length} · 低对比度: ${t.low_contrast_count} · 元素重叠: ${t.overlap_pairs_count ?? 0}]`
           );
+          if (!t.passed && (t.overlap_pairs_count ?? 0) > 0) {
+            const samples = [];
+            for (const vp of t.viewports || []) {
+              for (const pair of vp.overlap_pairs || []) {
+                samples.push({ viewport: vp.viewport, ...pair });
+                if (samples.length >= 3) break;
+              }
+              if (samples.length >= 3) break;
+            }
+            for (const s of samples) {
+              console.log(
+                `   ↳ [${s.viewport}] ${s.a_selector} (${JSON.stringify(s.a_text || '')}) ⇄ ${s.b_selector} (${JSON.stringify(s.b_text || '')}) (overlap_ratio=${s.overlap_ratio_min})`
+              );
+            }
+          }
         }
       }
       return res.skipped || res.passed ? 0 : 1;

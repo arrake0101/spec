@@ -2080,6 +2080,113 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
     }
   });
 
+  it('detects element overlap_pairs on positioned/scroll-overflow layouts without false positives', async () => {
+    const ovDir = makeTempDir('spec-uicheck-overlap-');
+
+    // 1. True positive A: two overlapping position:absolute buttons -> fails with overlap_pairs_count > 0 and CLI exit 1
+    writeDiskFile(
+      ovDir,
+      '.spec/prototypes/abs-overlap.html',
+      `<!doctype html><html><head><meta charset="utf-8"><style>
+        body { margin: 0; font-family: system-ui, sans-serif; background: #fff; color: #0f172a; }
+        .stage { position: relative; width: 320px; height: 120px; }
+        .btn-a { position: absolute; left: 16px; top: 16px; width: 140px; height: 40px; background: #0f172a; color: #fff; border: 0; }
+        .btn-b { position: absolute; left: 40px; top: 24px; width: 140px; height: 40px; background: #1e293b; color: #fff; border: 0; }
+      </style></head><body><main class="stage"><button class="btn-a">Confirm</button><button class="btn-b">Cancel</button></main></body></html>`
+    );
+
+    const absRes = await runUiCheck({
+      repoRoot: ovDir,
+      entry: '.spec/prototypes/abs-overlap.html',
+      viewports: '1280x800',
+    });
+    assert.equal(absRes.skipped, false);
+    assert.equal(absRes.passed, false);
+    assert.ok(absRes.targets[0].overlap_pairs_count > 0);
+    assert.ok(absRes.targets[0].viewports[0].overlap_pairs.length > 0);
+    assert.equal(
+      await runCli(['ui-check', '--entry', '.spec/prototypes/abs-overlap.html', '--dir', ovDir]),
+      1
+    );
+
+    // 2. True positive B: max-height: 120px; overflow-y: auto list whose scrolled-out <p> overlaps a <button> below
+    writeDiskFile(
+      ovDir,
+      '.spec/prototypes/scroll-overlap.html',
+      `<!doctype html><html><head><meta charset="utf-8"><style>
+        body { margin: 0; padding: 16px; font-family: system-ui, sans-serif; background: #fff; color: #0f172a; }
+        .queue { list-style: none; margin: 0 0 12px; padding: 0; max-height: 120px; overflow-y: auto; }
+        .queue li { padding: 8px; margin-bottom: 6px; }
+        .queue p { margin: 0; line-height: 20px; }
+        .cta { display: inline-block; padding: 10px 18px; background: #0f172a; color: #fff; border: 0; }
+      </style></head><body>
+        <ul class="queue">
+          <li><p>Item 1 visible</p></li>
+          <li><p>Item 2 visible</p></li>
+          <li><p>Item 3 visible</p></li>
+          <li><p>Item 4 overflows scroll box onto button below</p></li>
+          <li><p>Item 5 overflows scroll box further</p></li>
+        </ul>
+        <button class="cta">Submit Action</button>
+      </body></html>`
+    );
+
+    const scrollRes = await runUiCheck({
+      repoRoot: ovDir,
+      entry: '.spec/prototypes/scroll-overlap.html',
+      viewports: '1280x800',
+    });
+    assert.equal(scrollRes.skipped, false);
+    assert.equal(scrollRes.passed, false);
+    assert.ok(scrollRes.targets[0].overlap_pairs_count > 0);
+
+    // 3. False-positive guards: nested <svg>, fixed/dialog overlay isolation, height:0 overflow:hidden, .sr-only + empty div/span, and ix=2 touch
+    writeDiskFile(
+      ovDir,
+      '.spec/prototypes/clean-guards.html',
+      `<!doctype html><html><head><meta charset="utf-8"><style>
+        * { box-sizing: border-box; }
+        body { margin: 0; padding: 72px 16px 24px; font-family: system-ui, sans-serif; background: #fff; color: #0f172a; }
+        .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
+        .sticky-bar { position: fixed; top: 0; left: 0; right: 0; height: 48px; padding: 12px 16px; background: #0f172a; color: #fff; }
+        .collapsed-hidden { height: 0; overflow: hidden; }
+        .deco-empty { position: relative; width: 120px; height: 40px; }
+        .row-touch { position: relative; width: 300px; height: 50px; margin-top: 12px; }
+        .touch-a { position: absolute; left: 0; top: 0; width: 100px; height: 36px; background: #0f172a; color: #fff; border: 0; }
+        .touch-b { position: absolute; left: 98px; top: 0; width: 100px; height: 36px; background: #1e293b; color: #fff; border: 0; }
+        dialog.modal-layer { position: fixed; top: 80px; left: 16px; margin: 0; padding: 16px; border: 1px solid #0f172a; background: #fff; color: #0f172a; }
+      </style></head><body>
+        <header class="sticky-bar"><p style="margin:0">Fixed Header</p></header>
+        <div class="collapsed-hidden"><p>Clipped hidden paragraph that must be culled</p></div>
+        <div class="deco-empty"><span></span></div>
+        <label class="sr-only" for="search-box">Hidden accessible label</label>
+        <input id="search-box" type="text" value="ok">
+        <a href="#next" style="display:inline-flex;align-items:center;gap:6px;color:#0f172a">
+          <svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="#0f172a"/></svg>
+          <span>Nested Link</span>
+        </a>
+        <button style="display:inline-flex;align-items:center;gap:6px;background:#0f172a;color:#fff;border:0;padding:8px 12px">
+          <svg width="16" height="16" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" fill="#fff"/></svg>
+          Save
+        </button>
+        <div class="row-touch">
+          <button class="touch-a">Left 2px</button>
+          <button class="touch-b">Right 2px</button>
+        </div>
+        <dialog open class="modal-layer"><p style="margin:0">Modal Overlay Content</p></dialog>
+      </body></html>`
+    );
+
+    const guardRes = await runUiCheck({
+      repoRoot: ovDir,
+      entry: '.spec/prototypes/clean-guards.html',
+      viewports: '1280x800,390x844',
+    });
+    assert.equal(guardRes.skipped, false);
+    assert.equal(guardRes.passed, true, `Expected clean-guards.html to pass: ${JSON.stringify(guardRes)}`);
+    assert.equal(guardRes.targets[0].overlap_pairs_count, 0);
+  });
+
   it('validates missing CLI flag values, hardens server URL/attr handling, and keeps snapshot hydration atomic', async () => {
     const dir = makeTempDir('spec-f4-hardening-');
     assert.equal(await runCli(['init', '--dir', dir, '--json']), 0);

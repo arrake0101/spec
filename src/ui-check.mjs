@@ -207,7 +207,18 @@ JS_MEASURE = """
       const cls = el.className.trim().split(/\\s+/).slice(0, 3).join('.');
       if (cls) sel += '.' + cls;
     }
+    const parent = el.parentElement;
+    if (parent) {
+      const siblings = Array.from(parent.children).filter((c) => c.tagName === el.tagName);
+      if (siblings.length > 1) {
+        sel += ':nth-of-type(' + (siblings.indexOf(el) + 1) + ')';
+      }
+    }
     return sel;
+  }
+
+  function previewText(el) {
+    return (el.innerText || el.textContent || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
   }
 
   function isSrOnly(el, cs, rect) {
@@ -242,6 +253,18 @@ JS_MEASURE = """
     }
     const r = el.getBoundingClientRect();
     if (r.width < 1 || r.height < 1) return false;
+    let p = el.parentElement;
+    while (p && p !== docEl && p !== body) {
+      const pcs = getComputedStyle(p);
+      if (['hidden', 'clip'].includes(pcs.overflowX) || ['hidden', 'clip'].includes(pcs.overflowY)) {
+        const pr = p.getBoundingClientRect();
+        if (pr.width < 1 || pr.height < 1) return false;
+        if (r.right <= pr.left + 0.5 || r.left >= pr.right - 0.5 || r.bottom <= pr.top + 0.5 || r.top >= pr.bottom - 0.5) {
+          return false;
+        }
+      }
+      p = p.parentElement;
+    }
     return true;
   }
 
@@ -409,6 +432,82 @@ JS_MEASURE = """
     }
   }
 
+  function getStackLayerRoot(el) {
+    let cur = el;
+    while (cur && cur !== body && cur !== docEl) {
+      const ccs = getComputedStyle(cur);
+      if (
+        ccs.position === 'fixed' ||
+        ccs.position === 'sticky' ||
+        cur.tagName.toLowerCase() === 'dialog' ||
+        cur.getAttribute('role') === 'dialog' ||
+        cur.getAttribute('aria-modal') === 'true'
+      ) {
+        return cur;
+      }
+      cur = cur.parentElement;
+    }
+    return body || docEl;
+  }
+
+  const candidateSelector = 'button, a, input, select, textarea, h1, h2, h3, h4, h5, h6, p, label, th, td, img, svg, [role="button"], [role="tab"]';
+  const candidatesRaw = Array.from(document.querySelectorAll(candidateSelector));
+  const candidates = [];
+  for (const el of candidatesRaw) {
+    const tag = el.tagName.toLowerCase();
+    if (el.closest('svg') && tag !== 'svg') continue;
+    if (!isEffectivelyVisible(el)) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 4 || rect.height < 4) continue;
+    const cs = getComputedStyle(el);
+    if (isSrOnly(el, cs, rect)) continue;
+    const text = previewText(el);
+    const hasText = text.length > 0;
+    if (!hasText && !['img', 'svg', 'input', 'select', 'textarea'].includes(tag)) continue;
+    const layerRoot = getStackLayerRoot(el);
+    candidates.push({
+      el,
+      selector: buildSelector(el),
+      text,
+      rect: {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height,
+        area: rect.width * rect.height,
+      },
+      layerRoot,
+    });
+  }
+
+  const overlapPairs = [];
+  for (let i = 0; i < candidates.length && overlapPairs.length < 50; i++) {
+    const A = candidates[i];
+    for (let j = i + 1; j < candidates.length && overlapPairs.length < 50; j++) {
+      const B = candidates[j];
+      if (A.layerRoot !== B.layerRoot) continue;
+      if (A.el.contains(B.el) || B.el.contains(A.el)) continue;
+      const ix = Math.max(0, Math.min(A.rect.right, B.rect.right) - Math.max(A.rect.left, B.rect.left));
+      const iy = Math.max(0, Math.min(A.rect.bottom, B.rect.bottom) - Math.max(A.rect.top, B.rect.top));
+      if (ix < 4 || iy < 4) continue;
+      const area = ix * iy;
+      const minArea = Math.min(A.rect.area, B.rect.area);
+      const ratio = minArea > 0 ? area / minArea : 0;
+      if (ratio >= 0.08) {
+        overlapPairs.push({
+          a_selector: A.selector,
+          b_selector: B.selector,
+          a_text: A.text,
+          b_text: B.text,
+          overlap_area_px: Math.round(area * 10) / 10,
+          overlap_ratio_min: Math.round(ratio * 1000) / 1000,
+        });
+      }
+    }
+  }
+
   const bodyText = body ? (body.innerText || '').trim() : '';
   const hasMedia = Boolean(document.querySelector('svg, canvas, img'));
 
@@ -423,6 +522,8 @@ JS_MEASURE = """
     clipped_elements: clippedElements.slice(0, 20),
     low_contrast_count: lowContrast.length,
     low_contrast_samples: lowContrast.slice(0, 15),
+    overlap_pairs_count: overlapPairs.length,
+    overlap_pairs: overlapPairs.slice(0, 20),
     renders_non_empty: bodyText.length > 0 || hasMedia,
     visible_text_length: bodyText.length,
   };
@@ -534,6 +635,7 @@ with sync_playwright() as p:
             overflow_vps = [v["viewport"] for v in vp_results if v["has_horizontal_overflow"] or v["overflow_elements_count"] > 0]
             non_empty = (nav_error is None) and bool(vp_results) and all(v["renders_non_empty"] for v in vp_results)
             low_contrast_total = max((v["low_contrast_count"] for v in vp_results), default=0)
+            overlap_pairs_total = sum((v["overlap_pairs_count"] for v in vp_results))
 
             tgt_passed = (
                 nav_error is None
@@ -543,6 +645,7 @@ with sync_playwright() as p:
                 and len(overflow_vps) == 0
                 and non_empty
                 and low_contrast_total == 0
+                and overlap_pairs_total == 0
             )
             target_reports.append({
                 "target": label,
@@ -555,6 +658,7 @@ with sync_playwright() as p:
                 "renders_non_empty": non_empty,
                 "overflow_viewports": overflow_vps,
                 "low_contrast_count": low_contrast_total,
+                "overlap_pairs_count": overlap_pairs_total,
                 "viewports": vp_results,
             })
 
