@@ -190,7 +190,7 @@ function FeatureCard({
           />
           <span
             className={cn(
-              'min-w-0 flex-1 line-clamp-2 break-words font-medium text-foreground leading-snug',
+              'min-w-0 flex-1 line-clamp-2 break-words font-medium text-[13px] text-foreground leading-snug',
               feature.plan === 'cut' && 'line-through opacity-65'
             )}
           >

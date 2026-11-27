@@ -141,6 +141,42 @@ export function getModuleColor(moduleId: string): string {
   return MODULE_PALETTE[Math.abs(hash) % MODULE_PALETTE.length];
 }
 
+export function collectAncestors(features: FeatureItem[], targetId: string | null): Set<string> {
+  const out = new Set<string>();
+  if (!targetId) return out;
+  const map = new Map(features.map((f) => [f.id, f]));
+  function walk(id: string) {
+    const item = map.get(id);
+    if (!item) return;
+    for (const d of item.deps) {
+      if (map.has(d) && !out.has(d)) {
+        out.add(d);
+        walk(d);
+      }
+    }
+  }
+  walk(targetId);
+  return out;
+}
+
+export function collectDescendants(features: FeatureItem[], targetId: string | null): Set<string> {
+  const out = new Set<string>();
+  if (!targetId) return out;
+  const map = new Map(features.map((f) => [f.id, f]));
+  function walk(id: string) {
+    const item = map.get(id);
+    if (!item) return;
+    for (const next of item.dependents) {
+      if (map.has(next) && !out.has(next)) {
+        out.add(next);
+        walk(next);
+      }
+    }
+  }
+  walk(targetId);
+  return out;
+}
+
 export function resolveProjectScreens(project: ProjectState): ScreenItem[] {
   if (Array.isArray(project.screens) && project.screens.length > 0) {
     return project.screens;

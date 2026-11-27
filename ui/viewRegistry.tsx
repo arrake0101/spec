@@ -1,5 +1,6 @@
-import { Columns3, Monitor, PackageCheck } from 'lucide-react';
+import { Columns3, GitBranch, Monitor, PackageCheck } from 'lucide-react';
 import type { ViewDefinition } from './types';
+import { BlueprintView } from './views/BlueprintView';
 import { BoardView } from './views/BoardView';
 import { ScreensFlowsView } from './views/ScreensFlowsView';
 import { WavesLedgerView } from './views/WavesLedgerView';
@@ -11,6 +12,13 @@ export const VIEW_REGISTRY: ViewDefinition[] = [
     subtitle: '状态列看板 · 模块能力列 · 窄栏列表 · 总纲与属性侧栏',
     icon: Columns3,
     component: BoardView,
+  },
+  {
+    id: 'dag',
+    label: '依赖拓扑',
+    subtitle: 'Dagre 自动分层有向依赖图 · 右下角缩略图与上下游高亮 · 大纲树与导图树',
+    icon: GitBranch,
+    component: BlueprintView,
   },
   {
     id: 'screens_flows',
