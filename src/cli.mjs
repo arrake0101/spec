@@ -28,6 +28,7 @@ import { hasSpecProject, recordActiveRepo } from './registry.mjs';
 import {
   formatSkillReferencesText,
   getSkillReferences,
+  installGlobalSkill,
   installSkill,
   SKILL_MD,
 } from './skills.mjs';
@@ -112,6 +113,9 @@ const BOOLEAN_FLAGS = new Set([
   'overwrite-charter',
   'allow-warnings',
   'init',
+  'global',
+  'agy',
+  'codex',
 ]);
 
 const REPEATABLE_CSV_FLAGS = new Set([
@@ -138,7 +142,7 @@ const SHORT_VALUE_FLAGS = {
   '-o': 'out',
   '-f': 'file',
 };
-const SHORT_BOOLEAN_FLAGS = new Set(['-h', '-v']);
+const SHORT_BOOLEAN_FLAGS = new Set(['-h', '-v', '-g']);
 
 function isFlagToken(tok) {
   if (typeof tok !== 'string') return false;
@@ -192,6 +196,8 @@ function parseArgs(argv) {
       flags.help = true;
     } else if (token === '-v') {
       flags.version = true;
+    } else if (token === '-g') {
+      flags.global = true;
     } else {
       positionals.push(token);
     }
@@ -460,28 +466,47 @@ export async function runCli(argv) {
       }
       if (sub === 'install') {
         if (flags.target === true) {
-          throw new Error('参数 --target 缺少目标框架名称（可选：pi | claude | agents）');
+          throw new Error('参数 --target 缺少目标框架名称（可选：pi | claude | codex | agents | agy | all）');
         }
-        const root =
-          flags.dir !== undefined
+        const isGlobal = Boolean(flags.global || flags.g);
+        const root = isGlobal
+          ? ''
+          : flags.dir !== undefined
             ? requireNonEmptyDir(flags)
             : findRepoRoot(process.cwd()) || process.cwd();
         const rawTargets = [];
         if (flags.pi) rawTargets.push('pi');
         if (flags.claude) rawTargets.push('claude');
+        if (flags.codex) rawTargets.push('codex');
         if (flags.agents) rawTargets.push('agents');
+        if (flags.agy) rawTargets.push('agy');
+        if (flags.all) {
+          rawTargets.push(...(isGlobal ? ['agy', 'pi', 'claude', 'codex'] : ['pi', 'claude', 'agents']));
+        }
         if (flags.target !== undefined) {
           const parsedTargets = splitCsv(flags.target);
           rawTargets.push(...(parsedTargets && parsedTargets.length > 0 ? parsedTargets : ['']));
         }
         for (const r of rest) {
           const parsedPos = splitCsv(r);
-          rawTargets.push(...(parsedPos && parsedPos.length > 0 ? parsedPos : [r]));
+          for (const item of parsedPos && parsedPos.length > 0 ? parsedPos : [r]) {
+            if (item === 'all') {
+              rawTargets.push(...(isGlobal ? ['agy', 'pi', 'claude', 'codex'] : ['pi', 'claude', 'agents']));
+            } else {
+              rawTargets.push(item);
+            }
+          }
         }
-        const targets = rawTargets.length > 0 ? Array.from(new Set(rawTargets)) : ['pi'];
+        const targets =
+          rawTargets.length > 0
+            ? Array.from(new Set(rawTargets))
+            : isGlobal
+              ? ['agy', 'pi', 'claude', 'codex']
+              : ['pi'];
         const installedItems = targets.map((t) => {
-          const dest = installSkill(root, t);
+          const dest = isGlobal ? installGlobalSkill(t) : installSkill(root, t);
           return {
+            scope: isGlobal ? 'global' : 'workspace',
             target: t,
             skill_path: dest,
             references_dir: path.join(path.dirname(dest), 'references'),
@@ -1132,7 +1157,7 @@ export async function runCli(argv) {
         }
       }
       const srv = await startUiServer(root, port);
-      console.log(`spec 1.0 三视图工作台已启动: http://127.0.0.1:${srv.port}`);
+      console.log(`spec v${VERSION} 四视图工作台已启动: http://127.0.0.1:${srv.port}`);
       console.log('按 Ctrl+C 退出。');
       await new Promise((resolve) => {
         process.on('SIGINT', async () => {

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -87,13 +88,13 @@ export function formatSkillReferencesText(refs) {
 export const SKILL_MD = `---
 name: spec
 description: >-
-  使用 SQLite 产品图谱（spec 1.0 CLI）管理脱水四块 PRD（产品总纲 Charter、能力模块 Modules -> Features 结构化 Markdown 小文档与正交界面 Screens、按需业务闭环 Flows、拍板决策 Questions），内置默认技术栈与 UI 选型速查手册（references/），支持 spec apply 单轮原子批量建模、.spec/tokens.css 与多变体原型预览、spec ui-check 多视口校验、同命令验证去重、分波存档与子树 Fork，并在支持 Sidecar 的宿主打开看板优先三视图工作台。
+  使用 SQLite 产品图谱（spec 1.1 CLI）管理脱水四块 PRD（产品总纲 Charter、能力模块树 Modules -> Features 结构化 Markdown 小文档与正交界面 Screens、按需业务闭环 Flows、拍板决策 Questions），内置默认技术栈与 UI 选型速查手册（references/），支持 spec apply 单轮原子批量建模、Mobbin/Figma->HTML 多变体原型预览、spec ui-check 多视口校验、同命令验证去重、分波存档与模块子树一键 Fork，并在支持 Sidecar 的宿主打开四视图工作台（推进看板、依赖拓扑与大纲树、界面与流转、波次与决策）。
   当目录存在 .spec/、用户输入 /spec、要求打开 Spec 工作台、或明确要求做新项目技术选型/UI 底座选型与重构时加载本技能。
 ---
 
-# Spec 1.0 协同规程（单轮原子建模 + 结构化 Markdown 小文档 + UI 级联原型先行 + 宿主自适应拍板 + 验证去重分波归档）
+# Spec 1.1 协同规程（单轮原子建模 + 结构化 Markdown 小文档 + UI 级联原型先行 + 验证去重分波归档 + 模块子树 Fork）
 
-本规程通过 **\`spec\` CLI (v1.0)** 管理产品边界、界面契约与验收闭环。底层数据库表结构（SQL DDL / ORM / JSON Schema）与源码文件路径清单**严禁写入产品图谱**（彻底移除 \`--files\` 维护负担），交由代码与迁移层固化。
+本规程通过 **\`spec\` CLI (v1.1)** 管理产品边界、界面契约与验收闭环。底层数据库表结构（SQL DDL / ORM / JSON Schema）与源码文件路径清单**严禁写入产品图谱**（彻底移除 \`--files\` 维护负担），交由代码与迁移层固化。
 
 ## 仅查看右侧工作台时（Antigravity 宿主）
 
@@ -246,6 +247,15 @@ spec commit -m "Wave 2: 激活历史周报导出并收紧鉴权审计规则"
 const TARGET_PATHS = {
   pi: ['.pi', 'skills', 'spec', 'SKILL.md'],
   claude: ['.claude', 'skills', 'spec', 'SKILL.md'],
+  codex: ['.codex', 'skills', 'spec', 'SKILL.md'],
+  agents: ['.agents', 'skills', 'spec', 'SKILL.md'],
+};
+
+const GLOBAL_TARGET_PATHS = {
+  agy: ['.gemini', 'config', 'plugins', 'spec', 'skills', 'spec', 'SKILL.md'],
+  pi: ['.pi', 'agent', 'skills', 'spec', 'SKILL.md'],
+  claude: ['.claude', 'skills', 'spec', 'SKILL.md'],
+  codex: ['.codex', 'skills', 'spec', 'SKILL.md'],
   agents: ['.agents', 'skills', 'spec', 'SKILL.md'],
 };
 
@@ -259,9 +269,9 @@ function buildAgentsBlock(skillRelPath) {
   const uiRefRel = `${skillDirRel}/references/ui-stack-guide.md`;
 
   return `${AGENTS_BLOCK_START}
-## Spec 1.0 产品图谱协同规约（必读）
+## Spec 1.1 产品图谱协同规约（必读）
 
-本项目通过 \`spec\` CLI (v1.0) 管理产品总纲（Charter）、能力模块与正交界面（Modules / Screens → Features）、按需业务状态闭环（Flows）、拍板决策（Questions）与 Git 波次存档。
+本项目通过 \`spec\` CLI (v1.1) 管理产品总纲（Charter）、能力模块树与正交界面（Modules / Screens → Features）、按需业务状态闭环（Flows）、拍板决策（Questions）、模块子树 Fork 与 Git 波次存档。
 
 1. **首轮必读技能与选型指南**：在本项目中处理新功能、架构/UI 选型或需求变更时，**先读取 [\`${normSkillRel}\`](${normSkillRel})** 并执行 \`spec status --json\`；涉及技术选型与界面设计时一并读取 [\`${techRefRel}\`](${techRefRel}) 与 [\`${uiRefRel}\`](${uiRefRel})（或运行 \`spec skill ref\`）——Tier-1 默认技术栈直接定案写入总纲 \`--note\`（Tier-2 加速件须先预检可用性），正式 UI 底座/变体取舍按技能中的双层拍板适配器处理。
 2. **单轮原子落图与 UI 级联原型对齐**：严禁手改 \`.spec/state.db\` 或在图谱中堆砌 SQL DDL / ORM / 代码路径。优先用 \`spec apply -f -\` 单轮原子录入整波图谱（首波聚焦 \`active\` 闭环，次要项标 \`later\`；单个 Feature 用 \`doc\` 编写「首行一句话摘要 + 设计思路 + 验收规则」结构化 Markdown 小文档）；涉及界面时按 \`Mobbin + Figma → 缺 Figma 用 Mobbin + HTML → 缺 Mobbin 直出 HTML\` 级联，所有 UI 必须先落盘本地 \`.spec/tokens.css\` 与 \`.spec/prototypes/*.html\` 参考图并与用户对齐后再写业务代码。
@@ -316,5 +326,26 @@ export function installSkill(repoRoot, target = 'pi') {
   }
 
   ensureAgentsMd(repoRoot, parts.join('/'));
+  return dest;
+}
+
+export function installGlobalSkill(target = 'pi', homeDir = os.homedir()) {
+  const parts = GLOBAL_TARGET_PATHS[target];
+  if (!parts) {
+    throw new Error(
+      `不支持的全局目标 "${target}"，可选：agy | pi | claude | codex | agents`
+    );
+  }
+  const dest = path.join(homeDir, ...parts);
+  const skillDir = path.dirname(dest);
+  const refsDir = path.join(skillDir, 'references');
+
+  fs.mkdirSync(refsDir, { recursive: true });
+  fs.writeFileSync(dest, SKILL_MD, 'utf8');
+
+  for (const ref of getSkillReferences('all')) {
+    fs.writeFileSync(path.join(refsDir, ref.filename), ref.content, 'utf8');
+  }
+
   return dest;
 }
