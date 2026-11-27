@@ -57,7 +57,7 @@ const HELP_TEXT = `spec v${VERSION} — 极简四块产品图谱 · 正交界面
   spec screen rm <S-ID> [--force]
   spec screen ls [--json]
 
-  spec feat set <id> --parent <模块ID> --title <标题> [--rule <确定性业务规则>] [--deps F1,F2] [--plan <active|later|cut>] [--verify <可执行验收命令>]
+  spec feat set <id> --parent <模块ID> --title <标题> [--doc <结构化Markdown小文档> | --rule <确定性业务规则>] [--deps F1,F2] [--plan <active|later|cut>] [--verify <可执行验收命令>]
   spec feat rm <id>
   spec feat ls [--parent <模块ID>] [--plan <active|later|cut>] [--json]
 
@@ -845,6 +845,7 @@ export async function runCli(argv) {
           parent_id: flags.parent ?? flags.module ?? flags.mod,
           title: flags.title,
           rule: flags.rule,
+          doc: flags.doc,
           deps: splitCsv(flags.deps),
           plan: flags.plan,
           verify_cmd: flags.verify ?? flags['verify-cmd'] ?? flags.test,

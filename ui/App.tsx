@@ -6,7 +6,6 @@ import {
   GitCommitHorizontal,
   Lock,
   Moon,
-  PanelRightOpen,
   Sun,
   Workflow,
   X,
@@ -35,7 +34,6 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
-import { DetailDrawer } from './components/DetailDrawer';
 import type { FocusScreenRequest, ProjectState, StateApiEnvelope } from './types';
 import { sidecarFetch } from './utils';
 import { VIEW_REGISTRY } from './viewRegistry';
@@ -89,16 +87,12 @@ export function App() {
   const [selectedFeatureId, setSelectedFeatureId] = useState<string | null>(null);
   const [focusScreenRequest, setFocusScreenRequest] = useState<FocusScreenRequest | null>(null);
   const focusScreenSeqRef = useRef<number>(0);
-  const [drawerCollapsed, setDrawerCollapsed] = useState<boolean>(false);
   const [waveFilter, setWaveFilter] = useState<string>('all');
   const [liveConnected, setLiveConnected] = useState<boolean>(true);
   const [manualTheme, setManualTheme] = useState<'light' | 'dark' | null>(null);
   const [hostTheme, setHostTheme] = useState<'light' | 'dark'>(() =>
     detectHostTheme() ||
     (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
-  );
-  const [isNarrowViewport, setIsNarrowViewport] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth <= 860 : false
   );
 
   const etagRef = useRef<string>('');
@@ -141,15 +135,6 @@ export function App() {
       obs.disconnect();
       mql?.removeEventListener?.('change', onSchemeChange);
     };
-  }, []);
-
-  useEffect(() => {
-    const mql = window.matchMedia?.('(max-width: 860px)');
-    if (!mql) return;
-    const update = () => setIsNarrowViewport(mql.matches);
-    update();
-    mql.addEventListener?.('change', update);
-    return () => mql.removeEventListener?.('change', update);
   }, []);
 
   useEffect(() => {
@@ -243,9 +228,6 @@ export function App() {
 
   const handleSelectFeature = (id: string | null) => {
     setSelectedFeatureId(id);
-    if (id !== null) {
-      setDrawerCollapsed(false);
-    }
   };
 
   const handleJumpToScreen = (screenId: string) => {
@@ -273,11 +255,6 @@ export function App() {
     }
     return list;
   }, [project, waveFilter]);
-
-  const selectedFeature = useMemo(() => {
-    if (!project || !selectedFeatureId) return null;
-    return project.features.find((f) => f.id === selectedFeatureId) || null;
-  }, [project, selectedFeatureId]);
 
   const activeView = VIEW_REGISTRY.find((v) => v.id === activeViewId) || VIEW_REGISTRY[0];
   const ActiveViewComponent = activeView.component;
@@ -348,9 +325,6 @@ export function App() {
   }
 
   const s = project.summary;
-  const showDrawer = Boolean(
-    selectedFeature && !drawerCollapsed && activeView.id !== 'dag'
-  );
 
   const repoOptions = (() => {
     const out: string[] = [];
@@ -569,19 +543,6 @@ export function App() {
               </>
             )}
 
-            {selectedFeature && drawerCollapsed && activeView.id !== 'dag' && (
-              <Button
-                aria-label={`展开功能详情检查器 ${selectedFeature.id}`}
-                onClick={() => setDrawerCollapsed(false)}
-                size="xs"
-                title="展开功能详情检查器"
-                variant="outline"
-              >
-                <PanelRightOpen className="size-3.5" />
-                {selectedFeature.id}
-              </Button>
-            )}
-
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -661,7 +622,7 @@ export function App() {
           </div>
         )}
 
-        {/* Main Workspace + Responsive Detail Inspector */}
+        {/* Main Workspace (Zero Side Detail Drawer — Inline Card & Docked Bottom Strip) */}
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           <main className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
             <ActiveViewComponent
@@ -680,18 +641,6 @@ export function App() {
               waveFilter={waveFilter}
             />
           </main>
-
-          {selectedFeature && (
-            <DetailDrawer
-              feature={selectedFeature}
-              isSheet={isNarrowViewport}
-              onCollapse={() => setDrawerCollapsed(true)}
-              onJumpToScreen={handleJumpToScreen}
-              onSelectFeature={handleSelectFeature}
-              open={showDrawer}
-              project={project}
-            />
-          )}
         </div>
       </div>
     </TooltipProvider>

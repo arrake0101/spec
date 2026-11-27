@@ -9,14 +9,14 @@ export const VIEW_REGISTRY: ViewDefinition[] = [
   {
     id: 'board',
     label: '推进看板',
-    subtitle: '状态列看板 · 模块能力列 · 窄栏列表 · 总纲与属性侧栏',
+    subtitle: '状态列看板 · 模块能力列 · 分组列表 · 卡片原地展开与总纲侧栏',
     icon: Columns3,
     component: BoardView,
   },
   {
     id: 'dag',
     label: '依赖拓扑',
-    subtitle: 'Dagre 自动分层有向依赖图 · 右下角缩略图与上下游高亮 · 大纲树与导图树',
+    subtitle: 'Dagre 自动分层有向依赖图 · 底部小文档详情条 · 大纲树与导图树',
     icon: GitBranch,
     component: BlueprintView,
   },

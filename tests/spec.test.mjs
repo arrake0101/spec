@@ -2426,4 +2426,247 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
       ['.specflow/prototypes/triage/a.html', '.specflow/prototypes/triage/b.html']
     );
   });
+
+  it('supports structured Markdown mini-docs (600~1200 chars) via --doc and apply doc alias, enforces 1600-char cap, and preserves SQL DDL guards', async () => {
+    const dir = makeTempDir('spec-markdown-doc-');
+    assert.equal(await runCli(['init', '--dir', dir, '--no-git', '--json']), 0);
+    setCharter(dir, {
+      goal: '结构化 Markdown 功能小文档与 UI 级联规约验证',
+      form: 'cli',
+      non_goals: ['不改底层 SQLite features.rule 单列表结构'],
+    });
+    upsertModule(dir, { id: 'M_AUTH', title: '鉴权与审计模块', responsibility: '角色鉴权与静默审计流' });
+
+    // 1. Verify CLI help exposes `--doc` and skill/README docs contain Markdown mini-doc & UI cascade rules
+    const helpRes = spawnSync(process.execPath, [SPEC_BIN, '--help'], { encoding: 'utf8' });
+    assert.equal(helpRes.status, 0);
+    assert.match(helpRes.stdout, /--doc/);
+
+    const readmeMd = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'README.md'), 'utf8');
+    for (const docText of [SKILL_MD, readmeMd]) {
+      assert.match(docText, /设计思路/);
+      assert.match(docText, /验收规则/);
+      assert.match(docText, /Mobbin \+ Figma → 缺 Figma 用 Mobbin \+ HTML → 缺 Mobbin 直出 HTML/);
+      assert.match(docText, /\.spec\/prototypes\/\*\.html/);
+    }
+
+    // 2. Write a 600~1200 char structured Markdown mini-doc via `spec feat set --doc`
+    const cliMarkdownDoc = [
+      '仅具备值班长或有效授权代理角色的操作员可执行全局告警静默，并将完整操作上下文原子写入不可篡改审计流（工作台卡片折叠态自动提取此行作为 1 行摘要）。',
+      '',
+      '- **设计思路**：在静默写接口入口通过会话中间件校验 `duty_lead` 与短期代理令牌 `delegate_token` 的签名及时效窗口，状态更新与审计事件写入复用同一本地事务提交，杜绝半成功脏状态；异常请求统一返回结构化错误码且不泄露内部栈追踪。',
+      '- **约束边界**：单次静默窗口仅允许枚举档位 `30m`、`1h`、`4h` 与 `24h`，超出档位或针对已归档事件发起静默时直接幂等拒绝，避免无限期屏蔽高优生产故障。',
+      '- **验收规则**：',
+      '  1. 持有 `duty_lead` 角色的合法会话提交 `1h` 或 `4h` 静默请求时，接口在 `50ms` 内返回 `200 OK`，并同步产出含操作人标识、开始时间与到期时间戳的审计记录。',
+      '  2. 普通只读值班员或携带已过期 `delegate_token` 的调用方请求静默接口时，确定性返回 `403 Forbidden`，目标告警状态保持 `open` 且零副作用。',
+      '  3. 同一操作员在 `5s` 内重复提交相同告警指纹的静默动作时按幂等成功处理，不重复追加冗余审计条目，并在静默到期后自动恢复告警通知流转。',
+      '  4. 当传入非法时长参数（如 `-10m` 或 `72h`）时返回 `400 Bad Request` 并附带合法档位提示文本。',
+    ].join('\n');
+
+    assert.ok(
+      cliMarkdownDoc.length >= 600 && cliMarkdownDoc.length <= 1200,
+      `Expected cliMarkdownDoc length in 600..1200, got ${cliMarkdownDoc.length}`
+    );
+
+    assert.equal(
+      await runCli([
+        'feat',
+        'set',
+        'F_DOC_CLI',
+        '--dir',
+        dir,
+        '--parent',
+        'M_AUTH',
+        '--title',
+        '值班长全局静默鉴权与审计',
+        '--doc',
+        cliMarkdownDoc,
+        '--verify',
+        'node -e "process.exit(0)"',
+        '--json',
+      ]),
+      0
+    );
+
+    // Underlying SQLite table keeps single `rule` column (no schema break)
+    const featTable = inspectDatabaseTables(dir).tables.find((t) => t.name === 'features');
+    assert.deepEqual(
+      featTable.columns.map((c) => c.name),
+      ['id', 'parent_id', 'title', 'rule', 'plan', 'verify_cmd', 'feat_hash', 'created_at', 'updated_at']
+    );
+
+    // 3. Batch `spec apply` with `doc` (600~1200 chars) + `rule` vs `doc` precedence
+    const batchMarkdownDoc = [
+      '在 5 分钟滑动窗口内按告警指纹自动归并重复风暴事件，支持按服务分组聚合计数并联动静默状态实时刷新工作台视图（卡片折叠态默认展示此首行摘要）。',
+      '',
+      '- **设计思路**：采集端对规范化标签集合计算稳定摘要 `fingerprint`，内存聚合器维护滑动时间窗计数、首次触发与末次活跃时间戳，并通过增量事件流推送到前端分诊队列，避免风暴期间高频全量重绘导致界面卡顿。',
+      '- **性能与降级边界**：单节点内存时间窗上限保留 `10,000` 个活跃指纹桶，超出容量水位时按 `LRU` 淘汰已恢复的冷门桶并记录 `aggregator_evictions_total` 指标，确保核心分诊链路延迟稳定低于 `20ms`。',
+      '- **验收规则**：',
+      '  1. 5 分钟窗口内连续收到 `100` 条相同 `fingerprint` 告警时，分诊队列仅呈现 `1` 条聚合记录，其 `repeat_count` 精确递增至 `100` 且保留最新负载摘要。',
+      '  2. 当关联告警已被上游 `F_DOC_CLI` 标记为 `silenced` 时，新到达的同指纹事件静默累加计数但不触发声音或弹窗打断。',
+      '  3. 滑动窗口跨越静默到期时刻后到达的新告警自动重新激活为 `open` 待分诊状态，并在状态流转历史中记录恢复原因。',
+      '  4. 空负载或缺失必填路由键的畸形事件进入死信统计指标 `malformed_events_total`，绝不阻塞正常告警管道。',
+    ].join('\n');
+
+    assert.ok(
+      batchMarkdownDoc.length >= 600 && batchMarkdownDoc.length <= 1200,
+      `Expected batchMarkdownDoc length in 600..1200, got ${batchMarkdownDoc.length}`
+    );
+
+    const batchJsonPath = writeDiskFile(
+      dir,
+      'doc-batch.json',
+      JSON.stringify({
+        features: [
+          {
+            id: 'F_DOC_BATCH',
+            parent: 'M_AUTH',
+            title: '重复告警指纹滑动窗口收敛',
+            doc: batchMarkdownDoc,
+            deps: ['F_DOC_CLI'],
+            plan: 'active',
+            verify: 'node -e "process.exit(0)"',
+          },
+          {
+            id: 'F_RULE_WINS',
+            parent: 'M_AUTH',
+            title: '非空 rule 优先兼容',
+            rule: '显式非空 rule 优先保留',
+            doc: '当 rule 非空时此 doc 仅作后备',
+            plan: 'later',
+          },
+          {
+            id: 'F_EMPTY_RULE_FALLBACK',
+            parent: 'M_AUTH',
+            title: '空 rule 回退采用 doc',
+            rule: '   ',
+            doc: '当 rule 为空白时自动采用 doc 内容',
+            plan: 'later',
+          },
+        ],
+      })
+    );
+
+    assert.equal(await runCli(['apply', '-f', batchJsonPath, '--dir', dir, '--json']), 0);
+
+    const st = computeStatus(dir, { includeGit: false });
+    assert.equal(st.features.find((f) => f.id === 'F_DOC_CLI').rule, cliMarkdownDoc);
+    assert.equal(st.features.find((f) => f.id === 'F_DOC_BATCH').rule, batchMarkdownDoc);
+    assert.equal(st.features.find((f) => f.id === 'F_RULE_WINS').rule, '显式非空 rule 优先保留');
+    assert.equal(
+      st.features.find((f) => f.id === 'F_EMPTY_RULE_FALLBACK').rule,
+      '当 rule 为空白时自动采用 doc 内容'
+    );
+
+    // Snapshot export & cold snapshot hydration preserve multi-line Markdown `rule` losslessly
+    const snapJson = JSON.parse(fs.readFileSync(path.join(dir, '.spec', 'snapshot.json'), 'utf8'));
+    assert.equal(snapJson.features.find((f) => f.id === 'F_DOC_CLI').rule, cliMarkdownDoc);
+    assert.equal(snapJson.features.find((f) => f.id === 'F_DOC_BATCH').rule, batchMarkdownDoc);
+
+    // Verify green -> update via `--doc` triggers stale propagation to dependent F_DOC_BATCH
+    assert.equal(verifyFeatures(dir).all_passed, true);
+    assert.equal(
+      await runCli([
+        'feat',
+        'set',
+        'F_DOC_CLI',
+        '--dir',
+        dir,
+        '--doc',
+        `${cliMarkdownDoc}\n  5. 撤销授权代理后立即失效。`,
+        '--json',
+      ]),
+      0
+    );
+    const stAfterDocEdit = computeStatus(dir, { includeGit: false });
+    assert.equal(stAfterDocEdit.features.find((f) => f.id === 'F_DOC_CLI').state, 'stale');
+    assert.equal(stAfterDocEdit.features.find((f) => f.id === 'F_DOC_BATCH').state, 'stale');
+
+    // 4. Reject > 1600 chars with updated structured Markdown mini-doc guidance
+    const over1600Doc = `${cliMarkdownDoc}\n\n${'- 补充验收细节条目说明，用于构造超过一千六百字符上限的文档载荷。\n'.repeat(35)}`;
+    assert.ok(over1600Doc.length > 1600, `Expected >1600 chars, got ${over1600Doc.length}`);
+
+    assert.throws(
+      () =>
+        upsertFeature(dir, {
+          id: 'F_TOO_LONG',
+          parent_id: 'M_AUTH',
+          title: '超长文档拦截测试',
+          doc: over1600Doc,
+          verify_cmd: 'node -e "process.exit(0)"',
+        }),
+      (err) => {
+        assert.match(err.message, /上限 1600/);
+        assert.match(err.message, /结构化 Markdown 小文档/);
+        assert.doesNotMatch(err.message, /浓缩为一句话/);
+        return true;
+      }
+    );
+    assert.equal(
+      await runCli([
+        'feat',
+        'set',
+        'F_TOO_LONG_CLI',
+        '--dir',
+        dir,
+        '--parent',
+        'M_AUTH',
+        '--title',
+        'CLI超长文档拦截',
+        '--doc',
+        over1600Doc,
+        '--verify',
+        'echo ok',
+        '--json',
+      ]),
+      1
+    );
+
+    // 5. SQL DDL, ORM schema, field-type table, and >=3 source code paths are STILL strictly blocked in `doc` / `--doc`
+    assert.throws(
+      () =>
+        upsertFeature(dir, {
+          id: 'F_DDL_IN_DOC',
+          parent_id: 'M_AUTH',
+          title: '混入DDL的小文档',
+          doc: '静默规则存储说明。\n\n- **设计思路**：执行 `CREATE TABLE alert_silences (id INTEGER PRIMARY KEY, reason TEXT)` 建表。',
+          verify_cmd: 'echo ok',
+        }),
+      /SQL DDL/
+    );
+    assert.equal(
+      await runCli([
+        'feat',
+        'set',
+        'F_DDL_CLI',
+        '--dir',
+        dir,
+        '--parent',
+        'M_AUTH',
+        '--title',
+        'CLI混入DDL拦截',
+        '--doc',
+        '首行摘要。\n\n- **设计思路**：CREATE TABLE bad_silences (id UUID PRIMARY KEY);',
+        '--verify',
+        'echo ok',
+        '--json',
+      ]),
+      1
+    );
+    assert.throws(
+      () =>
+        applySpecBatch(dir, {
+          features: [
+            {
+              id: 'F_PATHS_IN_DOC',
+              parent: 'M_AUTH',
+              title: '混入路径清单拦截',
+              doc: '首行摘要。\n\n- **设计思路**：修改 `src/auth/guard.ts`、`src/alert/silence.ts` 与 `src/audit/writer.ts` 三个文件。',
+              verify: 'echo ok',
+            },
+          ],
+        }),
+      /源码文件路径清单/
+    );
+  });
 });

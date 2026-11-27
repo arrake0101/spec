@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ReactFlow,
   Background,
@@ -19,6 +19,7 @@ import {
   AlignLeft,
   ArrowRightLeft,
   ArrowUpDown,
+  ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
@@ -39,7 +40,16 @@ import { Button } from '@/components/ui/button';
 import { Card, CardPanel } from '@/components/ui/card';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { cn } from '@/lib/utils';
-import type { CharterInfo, FeatureItem, FeaturePlan, ModuleItem, ViewProps } from '../types';
+import { FeatureMarkdown, extractFeatureSummary } from '../components/FeatureMarkdown';
+import type {
+  CharterInfo,
+  FeatureItem,
+  FeaturePlan,
+  ModuleItem,
+  QuestionItem,
+  ScreenItem,
+  ViewProps,
+} from '../types';
 import {
   collectAncestors,
   collectDescendants,
@@ -126,6 +136,7 @@ function FeatureDagNode({ data }: NodeProps<Node<FeatDagNodeData>>) {
   const st = STATE_META[feature.state];
   const modColor = getModuleColor(feature.parent_id);
   const origin = getNodeOriginMeta(feature, gitEnabled);
+  const summary = extractFeatureSummary(feature.rule);
 
   return (
     <div
@@ -161,13 +172,23 @@ function FeatureDagNode({ data }: NodeProps<Node<FeatDagNodeData>>) {
       <div className="flex items-center justify-between gap-1.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="font-mono font-semibold text-xs">{feature.id}</span>
-          <Badge className="max-w-28 truncate" size="sm" variant="secondary">
+          <Badge className="max-w-24 truncate" size="sm" variant="secondary">
             <span
               className="size-1.5 shrink-0 rounded-full"
               style={{ backgroundColor: modColor }}
             />
             <span className="truncate">{feature.parent_id}</span>
           </Badge>
+          {origin && (
+            <span
+              className={cn(
+                'font-mono text-[10.5px]',
+                origin.isNew ? 'font-medium text-info-foreground' : 'text-muted-foreground'
+              )}
+            >
+              {origin.isNew ? '本波' : `#${feature.added_commit_index}`}
+            </span>
+          )}
         </div>
 
         <Badge size="sm" variant={isContextAnchor ? 'outline' : st.badgeVariant}>
@@ -185,15 +206,11 @@ function FeatureDagNode({ data }: NodeProps<Node<FeatDagNodeData>>) {
         {feature.title}
       </div>
 
-      <div className="flex items-center justify-between text-[11.5px] text-muted-foreground">
-        <span className="font-mono">
-          {PLAN_META[feature.plan].short} · 层级 {feature.wave + 1}
-        </span>
-        {origin && (
-          <span className={cn('font-mono', origin.isNew && 'font-semibold text-info-foreground')}>
-            {origin.text}
-          </span>
-        )}
+      <div
+        className="truncate text-[11.5px] text-muted-foreground"
+        title={summary || undefined}
+      >
+        {summary || `${PLAN_META[feature.plan].short} · 层级 ${feature.wave + 1}`}
       </div>
 
       <Handle
@@ -358,6 +375,7 @@ function MindmapFeatureNode({ data }: NodeProps<Node<MindFeatureNodeData>>) {
   } = data;
   const st = STATE_META[feature.state];
   const origin = getNodeOriginMeta(feature, gitEnabled);
+  const summary = extractFeatureSummary(feature.rule);
 
   return (
     <div
@@ -380,7 +398,7 @@ function MindmapFeatureNode({ data }: NodeProps<Node<MindFeatureNodeData>>) {
               ? '#f59e0b'
               : st.rfBorder,
       }}
-      title={feature.rule ? `${feature.id} · ${feature.title}\n${feature.rule}` : feature.title}
+      title={summary ? `${feature.id} · ${feature.title}\n${summary}` : feature.title}
     >
       <Handle
         id="tree-in"
@@ -410,7 +428,7 @@ function MindmapFeatureNode({ data }: NodeProps<Node<MindFeatureNodeData>>) {
 
       <div
         className={cn(
-          'truncate font-medium text-xs',
+          'truncate font-normal text-xs',
           feature.plan === 'cut' && 'line-through'
         )}
       >
@@ -496,6 +514,456 @@ const canvasEdgeTypes = {
   depArc: MindmapDepArcEdge,
 };
 
+function DockedFeatureInspector({
+  feature,
+  openQuestionsMap,
+  screenIds,
+  onJumpToScreen,
+  onClose,
+}: {
+  feature: FeatureItem;
+  openQuestionsMap: ReadonlyMap<string, QuestionItem>;
+  screenIds: string[];
+  onJumpToScreen?: (screenId: string) => void;
+  onClose: () => void;
+}) {
+  const st = STATE_META[feature.state];
+  const planMeta = PLAN_META[feature.plan];
+  const blockingQuestions = useMemo(
+    () =>
+      feature.blocking_questions.map((qid) => ({
+        id: qid,
+        ask: openQuestionsMap.get(qid)?.ask || '',
+      })),
+    [feature.blocking_questions, openQuestionsMap]
+  );
+
+  const verifyMetaText = feature.last_verify
+    ? feature.last_verify.passed
+      ? `✓ ${feature.last_verify.duration_ms}ms`
+      : `✗ 退出码 ${feature.last_verify.exit_code}`
+    : feature.state === 'question'
+      ? '待拍板解锁'
+      : feature.state === 'stale'
+        ? '需重跑'
+        : '待运行';
+
+  return (
+    <div
+      className="flex min-w-0 flex-col gap-2 border-t bg-card px-4 py-3 text-xs"
+      data-dag-inspector={feature.id}
+    >
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="font-mono font-semibold text-foreground text-sm">
+            {feature.id}
+          </span>
+          <Badge size="sm" variant="secondary">
+            <span
+              className="size-1.5 shrink-0 rounded-full"
+              style={{
+                backgroundColor: getModuleColor(feature.parent_id),
+              }}
+            />
+            {feature.parent_id}
+          </Badge>
+          <Badge size="sm" variant={st.badgeVariant}>
+            {st.short}
+          </Badge>
+          {feature.plan !== 'active' && (
+            <Badge className="font-mono" size="sm" variant={planMeta.badgeVariant}>
+              {planMeta.short}
+            </Badge>
+          )}
+          <span className="min-w-0 break-words font-normal text-foreground text-sm">
+            {feature.title}
+          </span>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          {onJumpToScreen &&
+            screenIds.map((sid) => (
+              <Button
+                key={sid}
+                onClick={() => onJumpToScreen(sid)}
+                size="xs"
+                variant="outline"
+              >
+                <Monitor className="size-3.5" />
+                界面 {sid}
+              </Button>
+            ))}
+          <Button
+            aria-label="关闭节点详情条"
+            onClick={onClose}
+            size="icon-xs"
+            variant="ghost"
+          >
+            <X className="size-3.5" />
+          </Button>
+        </div>
+      </div>
+
+      {blockingQuestions.length > 0 && (
+        <div className="rounded-lg border border-warning/45 bg-warning/10 px-3 py-2 text-warning-foreground break-words">
+          {blockingQuestions.map((q) => (
+            <div key={q.id}>
+              <span className="font-mono font-semibold">[{q.id} 待拍板]</span>{' '}
+              {q.ask || '存在未决拍板问题'}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {feature.stale_reason && (
+        <div className="rounded-lg border border-warning/45 bg-warning/10 px-3 py-2 text-warning-foreground break-words">
+          需重验原因：{feature.stale_reason}
+        </div>
+      )}
+
+      <div className="max-h-44 overflow-y-auto rounded-lg border bg-background/65 px-3.5 py-2.5 text-muted-foreground leading-relaxed">
+        <FeatureMarkdown text={feature.rule} />
+      </div>
+
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 font-mono text-[11.5px] text-muted-foreground">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
+          <span>
+            前置依赖:{' '}
+            <span className="text-foreground">
+              {feature.deps.length > 0 ? feature.deps.join(', ') : '无'}
+            </span>
+          </span>
+          <span>
+            下游影响:{' '}
+            <span className="text-foreground">
+              {feature.dependents.length > 0 ? feature.dependents.join(', ') : '无'}
+            </span>
+          </span>
+        </div>
+
+        {feature.verify_cmd && (
+          <div className="flex min-w-0 max-w-full items-center gap-2">
+            <span className="truncate" title={feature.verify_cmd}>
+              $ {feature.verify_cmd}
+            </span>
+            <span
+              className={cn(
+                'shrink-0',
+                feature.last_verify?.passed && 'text-success-foreground',
+                feature.last_verify && !feature.last_verify.passed && 'text-destructive-foreground'
+              )}
+            >
+              ({verifyMetaText})
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function OutlineFeatureLeaf({
+  feat,
+  screens,
+  openQuestionsMap,
+  gitEnabled,
+  isExpanded,
+  isSelected,
+  isFocusTarget,
+  isUpstream,
+  isDownstream,
+  selectedFeatureId,
+  showAllRules,
+  onToggleExpand,
+  onJumpToDep,
+  onJumpToScreen,
+  onHoverFeature,
+}: {
+  feat: FeatureItem;
+  screens: ScreenItem[];
+  openQuestionsMap: ReadonlyMap<string, QuestionItem>;
+  gitEnabled: boolean;
+  isExpanded: boolean;
+  isSelected: boolean;
+  isFocusTarget: boolean;
+  isUpstream: boolean;
+  isDownstream: boolean;
+  selectedFeatureId: string | null;
+  showAllRules: boolean;
+  onToggleExpand: (id: string) => void;
+  onJumpToDep: (depId: string) => void;
+  onJumpToScreen?: (screenId: string) => void;
+  onHoverFeature: (id: string | null) => void;
+}) {
+  const st = STATE_META[feat.state];
+  const planMeta = PLAN_META[feat.plan];
+  const fOrigin = getNodeOriginMeta(feat, gitEnabled);
+  const summary = useMemo(() => extractFeatureSummary(feat.rule), [feat.rule]);
+  const screenIds = useMemo(
+    () => getFeatureScreenIds(feat, screens),
+    [feat, screens]
+  );
+  const blockingQuestions = useMemo(
+    () =>
+      feat.blocking_questions.map((qid) => ({
+        id: qid,
+        ask: openQuestionsMap.get(qid)?.ask || '',
+      })),
+    [feat.blocking_questions, openQuestionsMap]
+  );
+  const [showVerifyLog, setShowVerifyLog] = useState<boolean>(false);
+
+  const fallbackVerifyLabel =
+    feat.state === 'question'
+      ? '待拍板解锁'
+      : feat.state === 'stale'
+        ? '需重跑'
+        : feat.plan !== 'active'
+          ? planMeta.short
+          : '待运行';
+
+  return (
+    <div
+      className={cn(
+        'flex min-w-0 flex-col rounded-lg border bg-card text-xs transition-all',
+        isExpanded
+          ? 'border-info/55 shadow-2xs'
+          : isSelected
+            ? 'border-primary bg-accent/35 ring-1 ring-primary'
+            : isFocusTarget
+              ? 'border-ring/60 bg-accent/25'
+              : 'border-border hover:border-foreground/25',
+        isUpstream && 'border-blue-500/80 bg-blue-500/[0.06] ring-1 ring-blue-500/40',
+        isDownstream && 'border-amber-500/80 bg-amber-500/[0.06] ring-1 ring-amber-500/40',
+        feat.plan === 'cut' && 'opacity-55'
+      )}
+      data-expanded={isExpanded ? 'true' : 'false'}
+      data-outline-feature={feat.id}
+      onMouseEnter={() => onHoverFeature(feat.id)}
+      onMouseLeave={() => onHoverFeature(null)}
+    >
+      {/* Semantic Button Header (Zero nested buttons, zero clickable divs) */}
+      <div className="relative flex min-w-0 flex-col gap-1 px-2.5 py-2 has-[button[data-outline-toggle]:focus-visible]:rounded-lg has-[button[data-outline-toggle]:focus-visible]:ring-2 has-[button[data-outline-toggle]:focus-visible]:ring-ring">
+        <button
+          aria-expanded={isExpanded}
+          className="order-2 flex min-w-0 cursor-pointer flex-col text-left outline-none after:absolute after:inset-0 after:z-0 after:rounded-lg after:content-['']"
+          data-outline-toggle={feat.id}
+          onClick={() => onToggleExpand(feat.id)}
+          type="button"
+        >
+          <span className="sr-only">
+            {feat.id} {feat.title}
+          </span>
+          {!isExpanded && showAllRules && (
+            <div
+              className={cn(
+                'line-clamp-1 pl-3.5 text-xs leading-relaxed',
+                summary ? 'text-muted-foreground' : 'text-muted-foreground/60'
+              )}
+            >
+              {summary || '（暂无需求摘要）'}
+            </div>
+          )}
+        </button>
+
+        <div className="pointer-events-none order-1 flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <span
+              className={cn('size-2 shrink-0 rounded-full', st.dotClass)}
+              title={st.label}
+            />
+            <span className="shrink-0 font-mono font-semibold text-foreground">
+              {feat.id}
+            </span>
+            <span
+              className={cn(
+                'min-w-0 truncate font-normal text-[13px] text-foreground',
+                feat.plan === 'cut' && 'line-through'
+              )}
+            >
+              {feat.title}
+            </span>
+            {isUpstream && (
+              <span className="shrink-0 rounded bg-blue-500/15 px-1 py-0 font-medium text-[10px] text-blue-600 dark:text-blue-400">
+                前置
+              </span>
+            )}
+            {isDownstream && (
+              <span className="shrink-0 rounded bg-amber-500/15 px-1 py-0 font-medium text-[10px] text-amber-600 dark:text-amber-400">
+                下游
+              </span>
+            )}
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-1">
+            {feat.deps.length > 0 && (
+              <span
+                className="inline-flex items-center gap-0.5 font-mono text-[10.5px] text-muted-foreground"
+                title={`前置依赖：${feat.deps.join(', ')}（点击跳转前置功能）`}
+              >
+                <span>←</span>
+                {feat.deps.map((depId) => (
+                  <button
+                    className={cn(
+                      'pointer-events-auto relative z-10 cursor-pointer rounded border bg-muted/50 px-1 py-0 font-mono text-[10.5px] leading-4 text-muted-foreground transition-colors hover:border-blue-500 hover:bg-blue-500/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      depId === selectedFeatureId && 'border-primary text-foreground'
+                    )}
+                    key={depId}
+                    onClick={() => onJumpToDep(depId)}
+                    title={`展开查看前置功能 ${depId}`}
+                    type="button"
+                  >
+                    {depId}
+                  </button>
+                ))}
+              </span>
+            )}
+
+            {screenIds.map((sid) => (
+              <button
+                aria-label={`跳转预览界面 ${sid}`}
+                className="pointer-events-auto relative z-10 inline-flex cursor-pointer items-center gap-0.5 rounded border bg-background px-1.5 py-0 font-mono text-[10.5px] leading-4 text-info-foreground transition-colors hover:border-info hover:bg-info/12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                key={sid}
+                onClick={() => onJumpToScreen?.(sid)}
+                title={`点击跳转至界面 ${sid} 原型预览`}
+                type="button"
+              >
+                <Monitor className="size-2.5 shrink-0 text-info" />
+                {sid}
+              </button>
+            ))}
+
+            {feat.blocking_questions.length > 0 && (
+              <Badge size="sm" variant="warning">
+                阻塞 {feat.blocking_questions.join(',')}
+              </Badge>
+            )}
+
+            {feat.plan !== 'active' && (
+              <Badge
+                className="font-mono"
+                size="sm"
+                variant={planMeta.badgeVariant}
+              >
+                {planMeta.short}
+              </Badge>
+            )}
+
+            {fOrigin && (
+              <span
+                className={cn(
+                  'font-mono text-[10.5px]',
+                  fOrigin.isNew
+                    ? 'font-medium text-info-foreground'
+                    : 'text-muted-foreground'
+                )}
+              >
+                {fOrigin.isNew ? '本波' : `#${feat.added_commit_index}`}
+              </span>
+            )}
+
+            <Badge size="sm" variant={st.badgeVariant}>
+              {st.short}
+            </Badge>
+
+            <ChevronDown
+              aria-hidden="true"
+              className={cn(
+                'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150',
+                isExpanded && 'rotate-180'
+              )}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Inline Expanded Markdown & Verify Contract */}
+      {isExpanded && (
+        <div
+          className="flex min-w-0 flex-col gap-2 border-t px-2.5 pb-2.5 pt-2 text-xs"
+          data-outline-expanded={feat.id}
+        >
+          {blockingQuestions.length > 0 && (
+            <div className="rounded-lg border border-warning/45 bg-warning/10 px-3 py-2 text-warning-foreground break-words">
+              {blockingQuestions.map((q) => (
+                <div key={q.id}>
+                  <span className="font-mono font-semibold">[{q.id} 待拍板]</span>{' '}
+                  {q.ask || '存在未决拍板问题'}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {feat.state === 'waiting' && feat.waiting_on.length > 0 && (
+            <div className="rounded-lg border bg-muted/40 px-3 py-2 text-muted-foreground break-words">
+              等待前置落地：<span className="font-mono text-foreground">{feat.waiting_on.join(', ')}</span>
+            </div>
+          )}
+
+          {feat.stale_reason && (
+            <div className="rounded-lg border border-warning/45 bg-warning/10 px-3 py-2 text-warning-foreground break-words">
+              需重验原因：{feat.stale_reason}
+            </div>
+          )}
+
+          <div className="rounded-lg border bg-background/65 px-3 py-2.5 text-muted-foreground leading-relaxed">
+            <FeatureMarkdown text={feat.rule} />
+          </div>
+
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 font-mono text-[11.5px] text-muted-foreground">
+            <span
+              className="min-w-0 flex-1 truncate"
+              title={feat.verify_cmd || undefined}
+            >
+              {feat.verify_cmd
+                ? `$ ${feat.verify_cmd}`
+                : feat.plan === 'active'
+                  ? '（未配置验收命令）'
+                  : '（非本波必做，暂免验收命令）'}
+            </span>
+
+            {feat.last_verify ? (
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span
+                  className={cn(
+                    feat.last_verify.passed
+                      ? 'text-success-foreground'
+                      : 'text-destructive-foreground'
+                  )}
+                >
+                  {feat.last_verify.passed
+                    ? `✓ ${feat.last_verify.duration_ms}ms`
+                    : `✗ 退出码 ${feat.last_verify.exit_code}`}
+                </span>
+                {!feat.last_verify.passed && feat.last_verify.output_excerpt && (
+                  <button
+                    className="cursor-pointer rounded border bg-muted/60 px-1.5 py-0.5 font-sans text-[11px] text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={() => setShowVerifyLog((v) => !v)}
+                    type="button"
+                  >
+                    {showVerifyLog ? '收起日志' : '日志摘要'}
+                  </button>
+                )}
+              </div>
+            ) : (
+              <span className="shrink-0">{fallbackVerifyLabel}</span>
+            )}
+          </div>
+
+          {showVerifyLog &&
+            feat.last_verify &&
+            !feat.last_verify.passed &&
+            feat.last_verify.output_excerpt && (
+              <pre className="m-0 max-h-40 overflow-auto rounded-lg border bg-background p-2.5 font-mono text-[11px] text-foreground leading-relaxed whitespace-pre-wrap break-words">
+                {feat.last_verify.output_excerpt}
+              </pre>
+            )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function BlueprintView({
   project,
   visibleFeatures,
@@ -508,12 +976,22 @@ export function BlueprintView({
   const [displayMode, setDisplayMode] = useState<BlueprintDisplayMode>('dag');
   const [direction, setDirection] = useState<'LR' | 'TB'>('LR');
   const [collapsedModIds, setCollapsedModIds] = useState<Set<string>>(() => new Set());
+  const [expandedOutlineIds, setExpandedOutlineIds] = useState<Set<string>>(() => new Set());
   const [hoveredFeatureId, setHoveredFeatureId] = useState<string | null>(null);
   const [charterNoteExpanded, setCharterNoteExpanded] = useState<boolean>(false);
   const [showAllRules, setShowAllRules] = useState<boolean>(true);
 
+  useEffect(() => {
+    setCollapsedModIds(new Set());
+    setExpandedOutlineIds(new Set());
+  }, [project.repo_root]);
+
   const gitEnabled = Boolean(project.git?.enabled);
   const charter = project.charter;
+  const openQuestionsMap = useMemo(
+    () => new Map(project.open_questions.map((q) => [q.id, q])),
+    [project.open_questions]
+  );
   const hasCharterMeta = Boolean(
     charter.form_note ||
       (charter.non_goals && charter.non_goals.length > 0) ||
@@ -575,6 +1053,13 @@ export function BlueprintView({
     [visibleModules, collapsedModIds]
   );
 
+  const allOutlineLeavesExpanded = useMemo(
+    () =>
+      filteredFeatures.length > 0 &&
+      filteredFeatures.every((f) => expandedOutlineIds.has(f.id)),
+    [filteredFeatures, expandedOutlineIds]
+  );
+
   const toggleModuleCollapse = (modId: string) => {
     setCollapsedModIds((prev) => {
       const next = new Set(prev);
@@ -589,6 +1074,50 @@ export function BlueprintView({
       setCollapsedModIds(new Set(visibleModules.map((m) => m.id)));
     } else {
       setCollapsedModIds(new Set());
+    }
+  };
+
+  const toggleOutlineFeatureExpand = (featId: string) => {
+    setExpandedOutlineIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(featId)) {
+        next.delete(featId);
+        if (selectedFeatureId === featId) {
+          onSelectFeature(null);
+        }
+      } else {
+        next.add(featId);
+        onSelectFeature(featId);
+      }
+      return next;
+    });
+  };
+
+  const jumpToOutlineDep = (depId: string) => {
+    const depFeat = project.features.find((f) => f.id === depId);
+    if (depFeat) {
+      setCollapsedModIds((prev) => {
+        if (!prev.has(depFeat.parent_id)) return prev;
+        const next = new Set(prev);
+        next.delete(depFeat.parent_id);
+        return next;
+      });
+    }
+    setExpandedOutlineIds((prev) => {
+      const next = new Set(prev);
+      next.add(depId);
+      return next;
+    });
+    onSelectFeature(depId);
+  };
+
+  const toggleAllOutlineLeaves = () => {
+    if (allOutlineLeavesExpanded) {
+      setExpandedOutlineIds(new Set());
+      onSelectFeature(null);
+    } else {
+      setCollapsedModIds(new Set());
+      setExpandedOutlineIds(new Set(filteredFeatures.map((f) => f.id)));
     }
   };
 
@@ -952,7 +1481,7 @@ export function BlueprintView({
   const isLongFormNote = (charter.form_note?.length ?? 0) > 100;
 
   return (
-    <div className="flex flex-col gap-3.5 p-3.5 sm:p-4">
+    <div className="flex min-w-0 flex-col gap-3.5 p-3.5 sm:p-4">
       {/* Meta-constraint & Plan Inversion Alerts */}
       {project.charter_warnings.length > 0 && (
         <Alert className="py-2 text-xs" variant="warning">
@@ -1001,10 +1530,11 @@ export function BlueprintView({
       )}
 
       {/* Compact Tree Mode + Plan Filter Toolbar */}
-      <Card className="rounded-xl">
-        <CardPanel className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
-          <div className="flex flex-wrap items-center gap-2.5">
+      <Card className="min-w-0 rounded-xl">
+        <CardPanel className="flex min-w-0 flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
             <ToggleGroup
+              aria-label="切换拓扑与大纲模式"
               className="flex-wrap"
               onValueChange={(vals) => {
                 if (vals.length > 0) setDisplayMode(vals[0] as BlueprintDisplayMode);
@@ -1028,6 +1558,7 @@ export function BlueprintView({
             </ToggleGroup>
 
             <ToggleGroup
+              aria-label="按计划状态筛选拓扑节点"
               className="flex-wrap"
               onValueChange={(vals) => {
                 if (vals.length > 0) setPlanFilter(vals[0] as 'all' | FeaturePlan);
@@ -1057,12 +1588,27 @@ export function BlueprintView({
                 <Button
                   onClick={() => setShowAllRules((v) => !v)}
                   size="xs"
-                  title="在功能叶子下展开或收起单行规则摘要"
+                  title="在折叠的功能叶子下显示或隐藏 1 行目标摘要"
                   variant={showAllRules ? 'secondary' : 'outline'}
                 >
                   <AlignLeft className="size-3" />
                   规则摘要
                 </Button>
+                {filteredFeatures.length > 0 && (
+                  <Button
+                    aria-pressed={allOutlineLeavesExpanded}
+                    onClick={toggleAllOutlineLeaves}
+                    size="xs"
+                    variant={allOutlineLeavesExpanded ? 'secondary' : 'outline'}
+                  >
+                    {allOutlineLeavesExpanded ? (
+                      <ChevronsDownUp className="size-3" />
+                    ) : (
+                      <ChevronsUpDown className="size-3" />
+                    )}
+                    {allOutlineLeavesExpanded ? '收起全部详情' : '展开全部详情'}
+                  </Button>
+                )}
                 {visibleModules.length > 0 && (
                   <Button
                     onClick={toggleAllModules}
@@ -1074,7 +1620,7 @@ export function BlueprintView({
                     ) : (
                       <ChevronsUpDown className="size-3" />
                     )}
-                    {allModulesExpanded ? '全部折叠' : '全部展开'}
+                    {allModulesExpanded ? '折叠模块' : '展开模块'}
                   </Button>
                 )}
               </>
@@ -1106,10 +1652,10 @@ export function BlueprintView({
         </CardPanel>
       </Card>
 
-      {/* ================= MODE 1: HIERARCHICAL OUTLINE TREE (DEFAULT) ================= */}
+      {/* ================= MODE 1: HIERARCHICAL OUTLINE TREE ================= */}
       {displayMode === 'outline' && (
-        <Card className="overflow-hidden rounded-xl">
-          <CardPanel className="flex flex-col p-3">
+        <Card className="min-w-0 overflow-hidden rounded-xl">
+          <CardPanel className="flex min-w-0 flex-col p-3">
             {/* Tier 0: Root Node (Product Charter) */}
             <div className="flex flex-wrap items-start justify-between gap-2 rounded-lg border bg-muted/30 px-2.5 py-2">
               <div className="flex min-w-0 flex-1 items-start gap-2">
@@ -1144,7 +1690,7 @@ export function BlueprintView({
                       </Badge>
                     )}
                   </div>
-                  <div className="font-semibold text-foreground text-sm leading-snug">
+                  <div className="break-words font-semibold text-foreground text-sm leading-snug">
                     {charter.goal || (
                       <span className="font-normal text-muted-foreground text-xs">
                         {project.is_legacy
@@ -1158,7 +1704,7 @@ export function BlueprintView({
             </div>
 
             {/* Tree Trunk Container under Charter Root */}
-            <div className="flex flex-col pl-1">
+            <div className="flex min-w-0 flex-col pl-1">
               {/* Indented Charter Metadata Sub-Row (form_note + non_goals) */}
               {hasCharterMeta && (
                 <div className="relative pl-6 pt-1.5">
@@ -1185,6 +1731,7 @@ export function BlueprintView({
                       <div className="text-muted-foreground leading-relaxed">
                         <span
                           className={cn(
+                            'break-words',
                             !charterNoteExpanded && isLongFormNote && 'line-clamp-2'
                           )}
                         >
@@ -1193,7 +1740,7 @@ export function BlueprintView({
                         </span>
                         {isLongFormNote && (
                           <button
-                            className="ml-1.5 inline cursor-pointer font-medium text-info-foreground hover:underline"
+                            className="ml-1.5 inline cursor-pointer font-medium text-info-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             onClick={() => setCharterNoteExpanded((v) => !v)}
                             type="button"
                           >
@@ -1249,7 +1796,7 @@ export function BlueprintView({
                   );
 
                   return (
-                    <div className="relative pl-6 pt-2" key={mod.id}>
+                    <div className="relative min-w-0 pl-6 pt-2" key={mod.id}>
                       {/* Level-1 Trunk & Branch Elbow */}
                       {!isLastMod ? (
                         <>
@@ -1269,15 +1816,43 @@ export function BlueprintView({
                         />
                       )}
 
-                      {/* Level-1 Module / Screen Branch Header */}
+                      {/* Level-1 Module / Screen Branch Header (Semantic Button, zero nested buttons) */}
                       <div
                         className={cn(
-                          'flex cursor-pointer flex-col gap-0.5 rounded-lg border bg-muted/20 px-2.5 py-1.5 transition-colors hover:bg-accent/40',
+                          'relative flex min-w-0 flex-col gap-0.5 rounded-lg border bg-muted/20 px-2.5 py-1.5 transition-colors hover:bg-accent/40 has-[button[data-mod-toggle]:focus-visible]:ring-2 has-[button[data-mod-toggle]:focus-visible]:ring-ring',
                           hasSelectedChild && 'border-primary/40 bg-accent/25'
                         )}
-                        onClick={() => toggleModuleCollapse(mod.id)}
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <button
+                          aria-expanded={isModOpen}
+                          className="order-2 flex min-w-0 cursor-pointer flex-col text-left outline-none after:absolute after:inset-0 after:z-0 after:rounded-lg after:content-['']"
+                          data-mod-toggle={mod.id}
+                          onClick={() => toggleModuleCollapse(mod.id)}
+                          type="button"
+                        >
+                          <span className="sr-only">
+                            {mod.id} {mod.title}
+                          </span>
+                          {(mod.responsibility || (isScreen && mod.layout)) && (
+                            <div
+                              className="line-clamp-1 pl-5 text-[11px] text-muted-foreground leading-snug"
+                              title={[
+                                mod.responsibility,
+                                isScreen && mod.layout ? `分栏：${mod.layout}` : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' ｜ ')}
+                            >
+                              {mod.responsibility}
+                              {mod.responsibility && isScreen && mod.layout ? ' · ' : ''}
+                              {isScreen && mod.layout && (
+                                <span className="text-foreground/75">分栏：{mod.layout}</span>
+                              )}
+                            </div>
+                          )}
+                        </button>
+
+                        <div className="pointer-events-none order-1 flex min-w-0 flex-wrap items-center justify-between gap-1.5">
                           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
                             <ChevronRight
                               className={cn(
@@ -1297,7 +1872,7 @@ export function BlueprintView({
                               )}
                               <span className="font-mono font-semibold">{mod.id}</span>
                             </Badge>
-                            <span className="font-semibold text-foreground text-xs sm:text-[13px]">
+                            <span className="truncate font-semibold text-foreground text-xs sm:text-[13px]">
                               {mod.title}
                             </span>
                             <Badge
@@ -1334,10 +1909,8 @@ export function BlueprintView({
                             )}
                             {isScreen && onJumpToScreen && (
                               <Button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onJumpToScreen(mod.id);
-                                }}
+                                className="pointer-events-auto relative z-10"
+                                onClick={() => onJumpToScreen(mod.id)}
                                 size="xs"
                                 title={
                                   mod.prototype
@@ -1352,29 +1925,11 @@ export function BlueprintView({
                             )}
                           </div>
                         </div>
-
-                        {(mod.responsibility || (isScreen && mod.layout)) && (
-                          <div
-                            className="line-clamp-1 pl-5 text-[11px] text-muted-foreground leading-snug"
-                            title={[
-                              mod.responsibility,
-                              isScreen && mod.layout ? `分栏：${mod.layout}` : '',
-                            ]
-                              .filter(Boolean)
-                              .join(' ｜ ')}
-                          >
-                            {mod.responsibility}
-                            {mod.responsibility && isScreen && mod.layout ? ' · ' : ''}
-                            {isScreen && mod.layout && (
-                              <span className="text-foreground/75">分栏：{mod.layout}</span>
-                            )}
-                          </div>
-                        )}
                       </div>
 
                       {/* Tier 2: Feature Leaf Nodes under Module / Screen */}
                       {isModOpen && (
-                        <div className="flex flex-col">
+                        <div className="flex min-w-0 flex-col">
                           {childrenFeatures.length === 0 ? (
                             <div className="relative pl-7 pt-1">
                               <span
@@ -1388,19 +1943,14 @@ export function BlueprintView({
                           ) : (
                             childrenFeatures.map((feat, featIdx) => {
                               const isLastFeat = featIdx === childrenFeatures.length - 1;
-                              const st = STATE_META[feat.state];
-                              const planMeta = PLAN_META[feat.plan];
-                              const fOrigin = getNodeOriginMeta(feat, gitEnabled);
                               const isSelected = feat.id === selectedFeatureId;
                               const isFocusTarget = feat.id === activeHighlightId;
                               const isUpstream = !isFocusTarget && upSetActive.has(feat.id);
                               const isDownstream =
                                 !isFocusTarget && downSetActive.has(feat.id);
-                              const showRuleLine =
-                                Boolean(feat.rule) && (showAllRules || isSelected);
 
                               return (
-                                <div className="relative pl-7 pt-1" key={feat.id}>
+                                <div className="relative min-w-0 pl-7 pt-1.5" key={feat.id}>
                                   {/* Level-2 Leaf Guide Line */}
                                   {!isLastFeat ? (
                                     <>
@@ -1410,147 +1960,37 @@ export function BlueprintView({
                                       />
                                       <span
                                         aria-hidden="true"
-                                        className="pointer-events-none absolute top-[17px] left-[15px] w-3 border-t border-border"
+                                        className="pointer-events-none absolute top-[19px] left-[15px] w-3 border-t border-border"
                                       />
                                     </>
                                   ) : (
                                     <span
                                       aria-hidden="true"
-                                      className="pointer-events-none absolute top-0 left-[15px] h-[17px] w-3 rounded-bl-[5px] border-b border-l border-border"
+                                      className="pointer-events-none absolute top-0 left-[15px] h-[19px] w-3 rounded-bl-[5px] border-b border-l border-border"
                                     />
                                   )}
 
-                                  {/* Compact Feature Leaf Row */}
-                                  <div
-                                    className={cn(
-                                      'flex cursor-pointer flex-col gap-0.5 rounded-md border bg-card px-2.5 py-1.5 text-xs transition-colors hover:bg-accent/45',
-                                      isSelected &&
-                                        'border-primary bg-accent/50 ring-1 ring-primary',
-                                      !isSelected &&
-                                        isFocusTarget &&
-                                        'border-ring/60 bg-accent/35',
-                                      isUpstream &&
-                                        'border-blue-500/80 bg-blue-500/[0.06] ring-1 ring-blue-500/40',
-                                      isDownstream &&
-                                        'border-amber-500/80 bg-amber-500/[0.06] ring-1 ring-amber-500/40',
-                                      feat.plan === 'cut' && 'opacity-55'
-                                    )}
-                                    onClick={() => onSelectFeature(feat.id)}
-                                    onMouseEnter={() => setHoveredFeatureId(feat.id)}
-                                    onMouseLeave={() =>
+                                  <OutlineFeatureLeaf
+                                    feat={feat}
+                                    gitEnabled={gitEnabled}
+                                    isDownstream={isDownstream}
+                                    isExpanded={expandedOutlineIds.has(feat.id)}
+                                    isFocusTarget={isFocusTarget}
+                                    isSelected={isSelected}
+                                    isUpstream={isUpstream}
+                                    onHoverFeature={(fid) =>
                                       setHoveredFeatureId((prev) =>
-                                        prev === feat.id ? null : prev
+                                        fid === null ? (prev === feat.id ? null : prev) : fid
                                       )
                                     }
-                                    title={
-                                      feat.rule
-                                        ? `${feat.id} · ${feat.title}\n规则：${feat.rule}`
-                                        : `${feat.id} · ${feat.title}`
-                                    }
-                                  >
-                                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                                      <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                                        <span
-                                          className={cn(
-                                            'size-2 shrink-0 rounded-full',
-                                            st.dotClass
-                                          )}
-                                          title={st.label}
-                                        />
-                                        <span className="shrink-0 font-mono font-semibold text-foreground">
-                                          {feat.id}
-                                        </span>
-                                        <span
-                                          className={cn(
-                                            'min-w-0 truncate font-medium text-foreground',
-                                            feat.plan === 'cut' && 'line-through'
-                                          )}
-                                        >
-                                          {feat.title}
-                                        </span>
-                                        {isUpstream && (
-                                          <span className="shrink-0 rounded bg-blue-500/15 px-1 py-0 font-medium text-[10px] text-blue-600 dark:text-blue-400">
-                                            前置
-                                          </span>
-                                        )}
-                                        {isDownstream && (
-                                          <span className="shrink-0 rounded bg-amber-500/15 px-1 py-0 font-medium text-[10px] text-amber-600 dark:text-amber-400">
-                                            下游
-                                          </span>
-                                        )}
-                                      </div>
-
-                                      <div className="flex shrink-0 flex-wrap items-center gap-1">
-                                        {feat.deps.length > 0 && (
-                                          <span
-                                            className="inline-flex items-center gap-0.5 font-mono text-[10.5px] text-muted-foreground"
-                                            title={`前置依赖：${feat.deps.join(', ')}（点击跳转前置功能）`}
-                                          >
-                                            <span>←</span>
-                                            {feat.deps.map((depId) => (
-                                              <button
-                                                className={cn(
-                                                  'cursor-pointer rounded border bg-muted/50 px-1 py-0 font-mono text-[10.5px] leading-4 text-muted-foreground transition-colors hover:border-blue-500 hover:bg-blue-500/10 hover:text-foreground',
-                                                  depId === selectedFeatureId &&
-                                                    'border-primary text-foreground'
-                                                )}
-                                                key={depId}
-                                                onClick={(e) => {
-                                                  e.stopPropagation();
-                                                  onSelectFeature(depId);
-                                                }}
-                                                title={`查看前置功能 ${depId}`}
-                                                type="button"
-                                              >
-                                                {depId}
-                                              </button>
-                                            ))}
-                                          </span>
-                                        )}
-
-                                        {feat.blocking_questions.length > 0 && (
-                                          <Badge size="sm" variant="warning">
-                                            阻塞 {feat.blocking_questions.join(',')}
-                                          </Badge>
-                                        )}
-
-                                        {feat.plan !== 'active' && (
-                                          <Badge
-                                            className="font-mono"
-                                            size="sm"
-                                            variant={planMeta.badgeVariant}
-                                          >
-                                            {planMeta.short}
-                                          </Badge>
-                                        )}
-
-                                        {fOrigin && (
-                                          <span
-                                            className={cn(
-                                              'font-mono text-[10.5px]',
-                                              fOrigin.isNew
-                                                ? 'font-medium text-info-foreground'
-                                                : 'text-muted-foreground'
-                                            )}
-                                          >
-                                            {fOrigin.isNew
-                                              ? '本波'
-                                              : `#${feat.added_commit_index}`}
-                                          </span>
-                                        )}
-
-                                        <Badge size="sm" variant={st.badgeVariant}>
-                                          {st.short}
-                                        </Badge>
-                                      </div>
-                                    </div>
-
-                                    {showRuleLine && (
-                                      <div className="line-clamp-1 pl-3.5 text-[11px] text-muted-foreground leading-relaxed">
-                                        {feat.rule}
-                                      </div>
-                                    )}
-                                  </div>
+                                    onJumpToDep={jumpToOutlineDep}
+                                    onJumpToScreen={onJumpToScreen}
+                                    onToggleExpand={toggleOutlineFeatureExpand}
+                                    openQuestionsMap={openQuestionsMap}
+                                    screens={screens}
+                                    selectedFeatureId={selectedFeatureId}
+                                    showAllRules={showAllRules}
+                                  />
                                 </div>
                               );
                             })
@@ -1567,7 +2007,7 @@ export function BlueprintView({
             {filteredFeatures.length > 0 && (
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-[11px] text-muted-foreground">
                 <span>
-                  点击模块行折叠/展开分支 · 点击功能叶子展开右侧详情检查器
+                  点击模块行折叠/展开分支 · 点击功能叶子原地展开 Markdown 小文档与验收契约
                 </span>
                 <div className="flex items-center gap-3">
                   <span className="inline-flex items-center gap-1">
@@ -1587,12 +2027,12 @@ export function BlueprintView({
 
       {/* ================= MODE 2: HIERARCHICAL MINDMAP TREE (REACT FLOW) ================= */}
       {displayMode === 'mindmap' && (
-        <Card className="overflow-hidden rounded-xl">
+        <Card className="min-w-0 overflow-hidden rounded-xl">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2">
             <div className="flex flex-wrap items-center gap-2">
               <Network className="size-3.5 text-info" />
               <span className="font-semibold text-foreground text-xs">
-                三级产品导图树（Charter 总纲 → 模块/界面 → 原子功能；点击叶子叠加虚线依赖弧）
+                三级产品导图树（Charter 总纲 → 模块/界面 → 原子功能；点击叶子叠加虚线依赖弧并在底部查看小文档）
               </span>
             </div>
 
@@ -1615,8 +2055,8 @@ export function BlueprintView({
           <div
             className="relative w-full"
             style={{
-              height: 'calc(100vh - 235px)',
-              minHeight: 380,
+              height: selectedDagFeature ? 'calc(100vh - 415px)' : 'calc(100vh - 235px)',
+              minHeight: 280,
             }}
           >
             <ReactFlow
@@ -1664,42 +2104,22 @@ export function BlueprintView({
               />
             </ReactFlow>
           </div>
+
           {selectedDagFeature && (
-            <div className="flex flex-col gap-2 border-t bg-muted/25 px-4 py-3 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  <span className="font-mono font-semibold text-foreground">
-                    {selectedDagFeature.id}
-                  </span>
-                  <Badge size="sm" variant={STATE_META[selectedDagFeature.state].badgeVariant}>
-                    {STATE_META[selectedDagFeature.state].short}
-                  </Badge>
-                  <span className="truncate text-foreground text-sm">
-                    {selectedDagFeature.title}
-                  </span>
-                </div>
-                <Button
-                  aria-label="关闭节点详情条"
-                  onClick={() => onSelectFeature(null)}
-                  size="icon-xs"
-                  variant="ghost"
-                >
-                  <X className="size-3.5" />
-                </Button>
-              </div>
-              {selectedDagFeature.rule && (
-                <div className="max-h-16 overflow-y-auto rounded-lg border bg-card px-3 py-2 text-muted-foreground leading-relaxed whitespace-pre-wrap">
-                  {selectedDagFeature.rule}
-                </div>
-              )}
-            </div>
+            <DockedFeatureInspector
+              feature={selectedDagFeature}
+              onClose={() => onSelectFeature(null)}
+              onJumpToScreen={onJumpToScreen}
+              openQuestionsMap={openQuestionsMap}
+              screenIds={selectedFeatureScreens}
+            />
           )}
         </Card>
       )}
 
       {/* ================= MODE 3: EXECUTION DEPENDENCY DAG (REACT FLOW) ================= */}
       {displayMode === 'dag' && (
-        <Card className="overflow-hidden rounded-xl">
+        <Card className="min-w-0 overflow-hidden rounded-xl">
           {filteredFeatures.length === 0 ? (
             <CardPanel className="p-8 text-center text-muted-foreground text-xs">
               当前筛选条件下暂无功能节点可绘制依赖拓扑。
@@ -1710,7 +2130,7 @@ export function BlueprintView({
                 <div className="flex flex-wrap items-center gap-2">
                   <GitBranch className="size-3.5 text-muted-foreground" />
                   <span className="font-normal text-foreground text-xs">
-                    功能执行依赖拓扑（点击节点高亮上下游并在底部查看规则）
+                    功能执行依赖拓扑（点击节点高亮上下游并在底部直接渲染 Markdown 小文档）
                   </span>
                 </div>
 
@@ -1768,91 +2188,13 @@ export function BlueprintView({
               </div>
 
               {selectedDagFeature && (
-                <div
-                  className="flex flex-col gap-2 border-t bg-muted/25 px-4 py-3 text-xs"
-                  data-dag-inspector={selectedDagFeature.id}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <span className="font-mono font-semibold text-foreground">
-                        {selectedDagFeature.id}
-                      </span>
-                      <Badge size="sm" variant="secondary">
-                        <span
-                          className="size-1.5 shrink-0 rounded-full"
-                          style={{
-                            backgroundColor: getModuleColor(selectedDagFeature.parent_id),
-                          }}
-                        />
-                        {selectedDagFeature.parent_id}
-                      </Badge>
-                      <Badge
-                        size="sm"
-                        variant={STATE_META[selectedDagFeature.state].badgeVariant}
-                      >
-                        {STATE_META[selectedDagFeature.state].short}
-                      </Badge>
-                      <span className="truncate text-foreground text-sm">
-                        {selectedDagFeature.title}
-                      </span>
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      {onJumpToScreen &&
-                        selectedFeatureScreens.map((sid) => (
-                          <Button
-                            key={sid}
-                            onClick={() => onJumpToScreen(sid)}
-                            size="xs"
-                            variant="outline"
-                          >
-                            <Monitor className="size-3.5" />
-                            界面 {sid}
-                          </Button>
-                        ))}
-                      <Button
-                        aria-label="关闭节点详情条"
-                        onClick={() => onSelectFeature(null)}
-                        size="icon-xs"
-                        variant="ghost"
-                      >
-                        <X className="size-3.5" />
-                      </Button>
-                    </div>
-                  </div>
-
-                  {selectedDagFeature.rule && (
-                    <div className="max-h-16 overflow-y-auto rounded-lg border bg-card px-3 py-2 text-muted-foreground leading-relaxed whitespace-pre-wrap">
-                      {selectedDagFeature.rule}
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
-                    <div className="flex flex-wrap items-center gap-3 font-mono">
-                      <span>
-                        前置依赖:{' '}
-                        <span className="text-foreground">
-                          {selectedDagFeature.deps.length > 0
-                            ? selectedDagFeature.deps.join(', ')
-                            : '无'}
-                        </span>
-                      </span>
-                      <span>
-                        下游影响:{' '}
-                        <span className="text-foreground">
-                          {selectedDagFeature.dependents.length > 0
-                            ? selectedDagFeature.dependents.join(', ')
-                            : '无'}
-                        </span>
-                      </span>
-                    </div>
-                    {selectedDagFeature.verify_cmd && (
-                      <code className="max-w-full truncate rounded bg-muted px-2 py-0.5 font-mono text-[11.5px] text-foreground">
-                        {selectedDagFeature.verify_cmd}
-                      </code>
-                    )}
-                  </div>
-                </div>
+                <DockedFeatureInspector
+                  feature={selectedDagFeature}
+                  onClose={() => onSelectFeature(null)}
+                  onJumpToScreen={onJumpToScreen}
+                  openQuestionsMap={openQuestionsMap}
+                  screenIds={selectedFeatureScreens}
+                />
               )}
             </>
           )}

@@ -163,7 +163,7 @@ const ANTI_SCHEMA_RULES = [
 const CODE_PATH_DUMP_RE =
   /(?:^|[\s(`"',;])(?!(?:\.spec\/prototypes\/))([A-Za-z0-9_.-]+\/[A-Za-z0-9_./-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|swift|vue|svelte|sql|prisma|c|cc|cpp|h|cs|rb|php))\b/g;
 
-export function assertCleanPrdText(fieldLabel, rawText, { maxChars = 0 } = {}) {
+export function assertCleanPrdText(fieldLabel, rawText, { maxChars = 0, maxCharsHint = '' } = {}) {
   const text = String(rawText || '').trim();
   if (!text) return;
 
@@ -200,8 +200,11 @@ export function assertCleanPrdText(fieldLabel, rawText, { maxChars = 0 } = {}) {
   }
 
   if (maxChars > 0 && text.length > maxChars) {
+    const guidance =
+      maxCharsHint ||
+      '请精炼为紧凑的结构化 Markdown 小文档（首行一句话摘要 + 设计思路 + 验收规则），勿堆砌冗长实现细节';
     throw new Error(
-      `脱水 PRD 防膨胀拦截（${fieldLabel}）：内容过长（${text.length} 字符，上限 ${maxChars}），请浓缩为一句话确定性业务规则，勿写入冗长实现步骤`
+      `脱水 PRD 防膨胀拦截（${fieldLabel}）：内容过长（${text.length} 字符，上限 ${maxChars}），${guidance}`
     );
   }
 }
@@ -1154,6 +1157,20 @@ export function removeModule(repoRoot, id, { force = false } = {}) {
   return res;
 }
 
+function resolveFeatureDocText(input = {}, fallback = '') {
+  if (input.rule !== undefined && input.doc !== undefined) {
+    const cleanRule = String(input.rule ?? '').trim();
+    return cleanRule !== '' ? cleanRule : String(input.doc ?? '').trim();
+  }
+  if (input.rule !== undefined) {
+    return String(input.rule ?? '').trim();
+  }
+  if (input.doc !== undefined) {
+    return String(input.doc ?? '').trim();
+  }
+  return fallback;
+}
+
 function upsertFeatureInTx(db, input = {}) {
   if (input.files !== undefined) {
     throw new Error(
@@ -1215,10 +1232,21 @@ function upsertFeatureInTx(db, input = {}) {
   const title = input.title !== undefined ? String(input.title).trim() : existing?.title;
   if (!title) throw new Error(`新建功能节点 ${id} 必须提供 --title`);
 
-  const rule = input.rule !== undefined ? String(input.rule).trim() : existing?.rule ?? '';
+  const rule = resolveFeatureDocText(input, existing?.rule ?? '');
+  const ruleFieldLabel =
+    input.doc !== undefined && (input.rule === undefined || String(input.rule ?? '').trim() === '')
+      ? `功能 ${id} --doc`
+      : `功能 ${id} --rule`;
 
-  assertCleanPrdText(`功能 ${id} --title`, title, { maxChars: 180 });
-  assertCleanPrdText(`功能 ${id} --rule`, rule, { maxChars: 500 });
+  assertCleanPrdText(`功能 ${id} --title`, title, {
+    maxChars: 180,
+    maxCharsHint: '请浓缩为简短明确的功能标题',
+  });
+  assertCleanPrdText(ruleFieldLabel, rule, {
+    maxChars: 1600,
+    maxCharsHint:
+      '请精炼为结构化 Markdown 小文档（首行一句话摘要 + 设计思路 + 验收规则），勿堆砌冗长实现细节',
+  });
 
   const plan =
     input.plan !== undefined
@@ -3375,7 +3403,7 @@ export function importSpecPack(
       id: newId,
       parent_id: parentId,
       title: String(f.title || rawFeatId).trim(),
-      rule: String(f.rule || '').trim(),
+      rule: resolveFeatureDocText(f, ''),
       deps: Array.from(new Set((f.deps || []).map((d) => mapId(d)).filter(Boolean))).sort(),
       plan,
       verify_cmd,
