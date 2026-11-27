@@ -348,7 +348,9 @@ export function App() {
   }
 
   const s = project.summary;
-  const showDrawer = Boolean(selectedFeature && !drawerCollapsed);
+  const showDrawer = Boolean(
+    selectedFeature && !drawerCollapsed && activeView.id !== 'dag'
+  );
 
   const repoOptions = (() => {
     const out: string[] = [];
@@ -396,7 +398,7 @@ export function App() {
     <TooltipProvider>
       <div className="flex h-screen min-w-0 flex-col overflow-hidden bg-background">
         {/* Top Compact Workbench Header */}
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b bg-card px-3 py-2">
+        <header className="flex flex-wrap items-center justify-between gap-2.5 border-b bg-card px-4 py-2.5">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <Tooltip>
               <TooltipTrigger
@@ -567,7 +569,7 @@ export function App() {
               </>
             )}
 
-            {selectedFeature && drawerCollapsed && (
+            {selectedFeature && drawerCollapsed && activeView.id !== 'dag' && (
               <Button
                 aria-label={`展开功能详情检查器 ${selectedFeature.id}`}
                 onClick={() => setDrawerCollapsed(false)}
@@ -600,8 +602,8 @@ export function App() {
           </div>
         </header>
 
-        {/* 3-View Navigation Subbar */}
-        <nav className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/25 px-3 py-1.5">
+        {/* 4-View Navigation Subbar */}
+        <nav className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/20 px-4 py-2">
           <Tabs
             onValueChange={(val) => {
               setFocusScreenRequest(null);

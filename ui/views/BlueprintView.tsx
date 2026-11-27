@@ -31,6 +31,7 @@ import {
   Package,
   ShieldAlert,
   Workflow,
+  X,
 } from 'lucide-react';
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -43,6 +44,7 @@ import {
   collectAncestors,
   collectDescendants,
   FORM_META,
+  getFeatureScreenIds,
   getModuleColor,
   getNodeOriginMeta,
   PLAN_META,
@@ -55,8 +57,8 @@ type BlueprintDisplayMode = 'outline' | 'mindmap' | 'dag';
 const CHARTER_ROOT_ID = '__charter_root__';
 const modNodeId = (id: string) => `__mod_${id}__`;
 
-const DAG_CARD_W = 248;
-const DAG_CARD_H = 104;
+const DAG_CARD_W = 264;
+const DAG_CARD_H = 114;
 
 const MIND_ROOT_W = 244;
 const MIND_ROOT_H = 92;
@@ -128,7 +130,7 @@ function FeatureDagNode({ data }: NodeProps<Node<FeatDagNodeData>>) {
   return (
     <div
       className={cn(
-        'flex cursor-pointer flex-col gap-1.5 rounded-xl border bg-card p-2.5 text-card-foreground shadow-xs/5 transition-all',
+        'flex cursor-pointer flex-col gap-2 rounded-xl border bg-card p-3 text-card-foreground shadow-xs/5 transition-all',
         isSelected && 'ring-2 ring-primary',
         !isSelected && isUpstream && 'ring-2 ring-blue-500',
         !isSelected && isDownstream && 'ring-2 ring-amber-500',
@@ -175,7 +177,7 @@ function FeatureDagNode({ data }: NodeProps<Node<FeatDagNodeData>>) {
 
       <div
         className={cn(
-          'truncate font-semibold text-[13px] text-foreground leading-snug',
+          'truncate font-normal text-[13px] text-foreground leading-snug',
           feature.plan === 'cut' && 'line-through'
         )}
         title={feature.title}
@@ -929,9 +931,19 @@ export function BlueprintView({
     return { nodes, edges };
   }, [displayMode, filteredFeatures, project.features, gitEnabled, selectedFeatureId, direction]);
 
-  const firstScreenId = useMemo(
-    () => resolveProjectScreens(project)[0]?.id || '',
-    [project]
+  const screens = useMemo(() => resolveProjectScreens(project), [project]);
+  const firstScreenId = screens[0]?.id || '';
+  const selectedDagFeature = useMemo(
+    () =>
+      selectedFeatureId
+        ? project.features.find((f) => f.id === selectedFeatureId) || null
+        : null,
+    [project.features, selectedFeatureId]
+  );
+  const selectedFeatureScreens = useMemo(
+    () =>
+      selectedDagFeature ? getFeatureScreenIds(selectedDagFeature, screens) : [],
+    [selectedDagFeature, screens]
   );
 
   const allActiveGreen =
@@ -940,7 +952,7 @@ export function BlueprintView({
   const isLongFormNote = (charter.form_note?.length ?? 0) > 100;
 
   return (
-    <div className="flex flex-col gap-2.5 p-3">
+    <div className="flex flex-col gap-3.5 p-3.5 sm:p-4">
       {/* Meta-constraint & Plan Inversion Alerts */}
       {project.charter_warnings.length > 0 && (
         <Alert className="py-2 text-xs" variant="warning">
@@ -990,8 +1002,8 @@ export function BlueprintView({
 
       {/* Compact Tree Mode + Plan Filter Toolbar */}
       <Card className="rounded-xl">
-        <CardPanel className="flex flex-wrap items-center justify-between gap-2 p-2">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <CardPanel className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <ToggleGroup
               className="flex-wrap"
               onValueChange={(vals) => {
@@ -1631,6 +1643,7 @@ export function BlueprintView({
               <Background color="var(--rf-grid)" gap={18} size={1} />
               <Controls showInteractive={false} />
               <MiniMap
+                className="hidden sm:block"
                 maskColor="rgba(100, 116, 139, 0.14)"
                 nodeBorderRadius={4}
                 nodeColor={(n) => {
@@ -1646,10 +1659,41 @@ export function BlueprintView({
                 }}
                 nodeStrokeWidth={2}
                 pannable
+                style={{ height: 88, width: 132 }}
                 zoomable
               />
             </ReactFlow>
           </div>
+          {selectedDagFeature && (
+            <div className="flex flex-col gap-2 border-t bg-muted/25 px-4 py-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span className="font-mono font-semibold text-foreground">
+                    {selectedDagFeature.id}
+                  </span>
+                  <Badge size="sm" variant={STATE_META[selectedDagFeature.state].badgeVariant}>
+                    {STATE_META[selectedDagFeature.state].short}
+                  </Badge>
+                  <span className="truncate text-foreground text-sm">
+                    {selectedDagFeature.title}
+                  </span>
+                </div>
+                <Button
+                  aria-label="关闭节点详情条"
+                  onClick={() => onSelectFeature(null)}
+                  size="icon-xs"
+                  variant="ghost"
+                >
+                  <X className="size-3.5" />
+                </Button>
+              </div>
+              {selectedDagFeature.rule && (
+                <div className="max-h-16 overflow-y-auto rounded-lg border bg-card px-3 py-2 text-muted-foreground leading-relaxed whitespace-pre-wrap">
+                  {selectedDagFeature.rule}
+                </div>
+              )}
+            </div>
+          )}
         </Card>
       )}
 
@@ -1662,21 +1706,21 @@ export function BlueprintView({
             </CardPanel>
           ) : (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <GitBranch className="size-3.5 text-muted-foreground" />
-                  <span className="font-semibold text-foreground text-xs">
-                    功能执行依赖拓扑（点击节点高亮多跳上下游链路）
+                  <span className="font-normal text-foreground text-xs">
+                    功能执行依赖拓扑（点击节点高亮上下游并在底部查看规则）
                   </span>
                 </div>
 
-                <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
-                  <span className="inline-flex items-center gap-1">
-                    <span className="inline-block h-0.5 w-3 bg-blue-500" />
+                <div className="flex items-center gap-3.5 text-xs text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-block h-0.5 w-3.5 bg-blue-500" />
                     前置依赖
                   </span>
-                  <span className="inline-flex items-center gap-1">
-                    <span className="inline-block h-0.5 w-3 bg-amber-500" />
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-block h-0.5 w-3.5 bg-amber-500" />
                     下游影响
                   </span>
                 </div>
@@ -1685,15 +1729,15 @@ export function BlueprintView({
               <div
                 className="relative w-full"
                 style={{
-                  height: 'calc(100vh - 235px)',
-                  minHeight: 380,
+                  height: selectedDagFeature ? 'calc(100vh - 415px)' : 'calc(100vh - 280px)',
+                  minHeight: 280,
                 }}
               >
                 <ReactFlow
                   colorMode={theme}
                   edges={dagGraph.edges}
                   fitView
-                  fitViewOptions={{ padding: 0.18 }}
+                  fitViewOptions={{ padding: 0.2 }}
                   key={`dag-${direction}-${planFilter}-${filteredFeatures.length}`}
                   maxZoom={1.6}
                   minZoom={0.25}
@@ -1703,9 +1747,10 @@ export function BlueprintView({
                   onPaneClick={() => onSelectFeature(null)}
                   proOptions={{ hideAttribution: true }}
                 >
-                  <Background color="var(--rf-grid)" gap={18} size={1} />
+                  <Background color="var(--rf-grid)" gap={20} size={1} />
                   <Controls showInteractive={false} />
                   <MiniMap
+                    className="hidden sm:block"
                     maskColor="rgba(100, 116, 139, 0.14)"
                     nodeBorderRadius={4}
                     nodeColor={(n) => {
@@ -1716,10 +1761,99 @@ export function BlueprintView({
                     }}
                     nodeStrokeWidth={2}
                     pannable
+                    style={{ height: 88, width: 132 }}
                     zoomable
                   />
                 </ReactFlow>
               </div>
+
+              {selectedDagFeature && (
+                <div
+                  className="flex flex-col gap-2 border-t bg-muted/25 px-4 py-3 text-xs"
+                  data-dag-inspector={selectedDagFeature.id}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <span className="font-mono font-semibold text-foreground">
+                        {selectedDagFeature.id}
+                      </span>
+                      <Badge size="sm" variant="secondary">
+                        <span
+                          className="size-1.5 shrink-0 rounded-full"
+                          style={{
+                            backgroundColor: getModuleColor(selectedDagFeature.parent_id),
+                          }}
+                        />
+                        {selectedDagFeature.parent_id}
+                      </Badge>
+                      <Badge
+                        size="sm"
+                        variant={STATE_META[selectedDagFeature.state].badgeVariant}
+                      >
+                        {STATE_META[selectedDagFeature.state].short}
+                      </Badge>
+                      <span className="truncate text-foreground text-sm">
+                        {selectedDagFeature.title}
+                      </span>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {onJumpToScreen &&
+                        selectedFeatureScreens.map((sid) => (
+                          <Button
+                            key={sid}
+                            onClick={() => onJumpToScreen(sid)}
+                            size="xs"
+                            variant="outline"
+                          >
+                            <Monitor className="size-3.5" />
+                            界面 {sid}
+                          </Button>
+                        ))}
+                      <Button
+                        aria-label="关闭节点详情条"
+                        onClick={() => onSelectFeature(null)}
+                        size="icon-xs"
+                        variant="ghost"
+                      >
+                        <X className="size-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+
+                  {selectedDagFeature.rule && (
+                    <div className="max-h-16 overflow-y-auto rounded-lg border bg-card px-3 py-2 text-muted-foreground leading-relaxed whitespace-pre-wrap">
+                      {selectedDagFeature.rule}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
+                    <div className="flex flex-wrap items-center gap-3 font-mono">
+                      <span>
+                        前置依赖:{' '}
+                        <span className="text-foreground">
+                          {selectedDagFeature.deps.length > 0
+                            ? selectedDagFeature.deps.join(', ')
+                            : '无'}
+                        </span>
+                      </span>
+                      <span>
+                        下游影响:{' '}
+                        <span className="text-foreground">
+                          {selectedDagFeature.dependents.length > 0
+                            ? selectedDagFeature.dependents.join(', ')
+                            : '无'}
+                        </span>
+                      </span>
+                    </div>
+                    {selectedDagFeature.verify_cmd && (
+                      <code className="max-w-full truncate rounded bg-muted px-2 py-0.5 font-mono text-[11.5px] text-foreground">
+                        {selectedDagFeature.verify_cmd}
+                      </code>
+                    )}
+                  </div>
+                </div>
+              )}
             </>
           )}
         </Card>

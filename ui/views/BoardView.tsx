@@ -190,7 +190,7 @@ function FeatureCard({
           />
           <span
             className={cn(
-              'min-w-0 flex-1 line-clamp-2 break-words font-medium text-[13px] text-foreground leading-snug',
+              'min-w-0 flex-1 line-clamp-2 break-words font-normal text-[13px] text-foreground leading-relaxed',
               feature.plan === 'cut' && 'line-through opacity-65'
             )}
           >
@@ -697,15 +697,15 @@ export function BoardView({
   return (
     <div className="flex min-h-full min-w-0 items-stretch">
       {/* ================= LEFT / CENTER: BOARD MAIN STAGE ================= */}
-      <div className="flex min-w-0 flex-1 flex-col gap-2.5 p-3">
+      <div className="flex min-w-0 flex-1 flex-col gap-3.5 p-3.5 sm:p-4">
         {/* Compact Charter Summary Strip on < 1080px */}
         {!isWideForRail && (
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border bg-card px-3 py-2 text-xs">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2.5 rounded-xl border bg-card px-3.5 py-2.5 text-xs">
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <Badge className="shrink-0 font-mono" size="sm" variant="secondary">
                 {(FORM_META[project.charter.form || ''] || FORM_META['']).badge}
               </Badge>
-              <span className="truncate font-medium text-foreground">
+              <span className="truncate font-normal text-foreground">
                 {project.charter.goal || '总纲待锁定（请设置 --goal / --form / --non-goals）'}
               </span>
               {project.tokens_css_exists && (
@@ -726,8 +726,8 @@ export function BoardView({
         )}
 
         {/* Compact Board Toolbar */}
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border bg-card px-3 py-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-3.5 py-2.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
             <ToggleGroup
               aria-label="看板视图布局"
               onValueChange={(vals) => {
@@ -780,7 +780,7 @@ export function BoardView({
             </Button>
           </div>
 
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
             <ToggleGroup
               aria-label="按波次计划筛选"
               onValueChange={(vals) => {
