@@ -18,6 +18,7 @@ import {
   applySpecBatch,
   commitWave,
   computeStatus,
+  discoverScreenVariants,
   exportSpecPack,
   importSpecPack,
   removeModule,
@@ -2263,5 +2264,59 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
     const recovered = computeStatus(snapFailDir);
     assert.equal(recovered.modules.length, 1);
     assert.equal(recovered.features[0].id, 'F_OK');
+
+    // 4. Quoted `>` inside `<link href>` / `<script src>` attributes still inlines & escapes cleanly
+    writeDiskFile(
+      dir,
+      '.spec/prototypes/attr-gt.html',
+      `<!doctype html><html><head><link rel="stylesheet" href='./theme.css?x="><script>alert(1)</script>'></head><body><script src='./app.js?x="><script>alert(2)</script>'></script></body></html>`
+    );
+    const attrGtPayload = readPrototypePayload(dir, '.spec/prototypes/attr-gt.html');
+    assert.match(
+      attrGtPayload.rendered_content,
+      /<style data-prototype-inline="\.\/theme\.css\?x=&quot;&gt;&lt;script&gt;alert\(1\)&lt;\/script&gt;">/
+    );
+    assert.match(attrGtPayload.rendered_content, /body \{ color: #111; \}/);
+    assert.match(
+      attrGtPayload.rendered_content,
+      /<script data-prototype-inline="\.\/app\.js\?x=&quot;&gt;&lt;script&gt;alert\(2\)&lt;\/script&gt;">/
+    );
+    assert.match(attrGtPayload.rendered_content, /console\.log\("ok"\);/);
+    assert.doesNotMatch(attrGtPayload.rendered_content, /<link\b/i);
+
+    // 5. Legacy `.specflow/prototypes` compatibility in `engine.mjs` & `readPrototypePayload`
+    const legacyRepo = makeTempDir('spec-legacy-proto-');
+    initDatabase(legacyRepo);
+    fs.renameSync(path.join(legacyRepo, '.spec'), path.join(legacyRepo, '.specflow'));
+    assert.equal(fs.existsSync(path.join(legacyRepo, '.spec')), false);
+    writeDiskFile(legacyRepo, '.specflow/tokens.css', ':root { --legacy-brand: #112233; }');
+    writeDiskFile(
+      legacyRepo,
+      '.specflow/prototypes/legacy.html',
+      '<!doctype html><html><head><link rel="stylesheet" href="../tokens.css"></head><body>Legacy</body></html>'
+    );
+    writeDiskFile(legacyRepo, '.specflow/prototypes/triage/a.html', '<html><body>A</body></html>');
+    writeDiskFile(legacyRepo, '.specflow/prototypes/triage/b.html', '<html><body>B</body></html>');
+
+    for (const reqPath of [
+      '.specflow/prototypes/legacy.html',
+      'legacy.html',
+      'prototypes/legacy.html',
+    ]) {
+      const legacyPayload = readPrototypePayload(legacyRepo, reqPath);
+      assert.equal(legacyPayload.exists, true, `expected exists=true for ${reqPath}`);
+      assert.equal(legacyPayload.path, '.specflow/prototypes/legacy.html');
+      assert.match(legacyPayload.rendered_content, /--legacy-brand: #112233/);
+    }
+
+    const legacyDirPayload = readPrototypePayload(legacyRepo, '.specflow/prototypes/triage/');
+    assert.equal(legacyDirPayload.exists, true);
+    assert.equal(legacyDirPayload.path, '.specflow/prototypes/triage/a.html');
+
+    const legacyVariants = discoverScreenVariants(legacyRepo, 'S1', '.specflow/prototypes/triage/');
+    assert.deepEqual(
+      legacyVariants.map((v) => v.path),
+      ['.specflow/prototypes/triage/a.html', '.specflow/prototypes/triage/b.html']
+    );
   });
 });

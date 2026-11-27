@@ -10,6 +10,7 @@ import {
   hashFeatureSpec,
   hasTable,
   inferModuleFromFiles,
+  resolveSpecDirName,
   SPEC_DIR,
   PROTOTYPES_SUBDIR,
   stripAnsi,
@@ -238,10 +239,11 @@ export function normalizePrototypeRelPath(repoRoot, rawPath, { allowDir = false 
     .replace(/\/+$/, '');
   if (!cleaned) return '';
 
-  const protoDir = path.resolve(repoRoot, SPEC_DIR, PROTOTYPES_SUBDIR);
+  const specDirName = resolveSpecDirName(repoRoot);
+  const protoDir = path.resolve(getPrototypesDir(repoRoot));
   let subRel = cleaned;
-  if (subRel.startsWith(`${SPEC_DIR}/${PROTOTYPES_SUBDIR}/`)) {
-    subRel = subRel.slice(`${SPEC_DIR}/${PROTOTYPES_SUBDIR}/`.length);
+  if (subRel.startsWith(`${specDirName}/${PROTOTYPES_SUBDIR}/`)) {
+    subRel = subRel.slice(`${specDirName}/${PROTOTYPES_SUBDIR}/`.length);
   } else if (subRel.startsWith(`${PROTOTYPES_SUBDIR}/`)) {
     subRel = subRel.slice(`${PROTOTYPES_SUBDIR}/`.length);
   }
@@ -249,7 +251,7 @@ export function normalizePrototypeRelPath(repoRoot, rawPath, { allowDir = false 
   const candidateAbs = path.resolve(protoDir, subRel);
   const relBack = path.relative(protoDir, candidateAbs);
   if (!relBack || relBack.startsWith('..') || path.isAbsolute(relBack)) {
-    throw new Error('原型路径必须位于 .spec/prototypes/ 目录内，禁止路径穿越');
+    throw new Error(`原型路径必须位于 ${specDirName}/${PROTOTYPES_SUBDIR}/ 目录内，禁止路径穿越`);
   }
 
   const ext = path.extname(candidateAbs).toLowerCase();
@@ -264,7 +266,7 @@ export function normalizePrototypeRelPath(repoRoot, rawPath, { allowDir = false 
     })();
 
   if (allowDir && (hasTrailingSlash || isExistingDir || ext === '')) {
-    return `${SPEC_DIR}/${PROTOTYPES_SUBDIR}/${relBack.replace(/\\/g, '/')}/`;
+    return `${specDirName}/${PROTOTYPES_SUBDIR}/${relBack.replace(/\\/g, '/')}/`;
   }
 
   if (!ALLOWED_PROTO_EXTS.has(ext)) {
@@ -273,7 +275,7 @@ export function normalizePrototypeRelPath(repoRoot, rawPath, { allowDir = false 
     );
   }
 
-  return `${SPEC_DIR}/${PROTOTYPES_SUBDIR}/${relBack.replace(/\\/g, '/')}`;
+  return `${specDirName}/${PROTOTYPES_SUBDIR}/${relBack.replace(/\\/g, '/')}`;
 }
 
 export function normalizeScreenPrototypeSpec(repoRoot, rawPath) {
@@ -311,7 +313,7 @@ function formatVariantLabel(idOrTag, fallbackName = '') {
   return clean;
 }
 
-function safeListProtoFilesInDir(protoRoot, dirAbs) {
+function safeListProtoFilesInDir(protoRoot, dirAbs, specDirName = SPEC_DIR) {
   if (!fs.existsSync(dirAbs)) return [];
   try {
     const lstat = fs.lstatSync(dirAbs);
@@ -338,7 +340,7 @@ function safeListProtoFilesInDir(protoRoot, dirAbs) {
         base: path.basename(ent.name, ext),
         ext,
         abs: full,
-        relPath: `${SPEC_DIR}/${PROTOTYPES_SUBDIR}/${relToProto}`,
+        relPath: `${specDirName}/${PROTOTYPES_SUBDIR}/${relToProto}`,
       });
     }
     return out;
@@ -348,6 +350,7 @@ function safeListProtoFilesInDir(protoRoot, dirAbs) {
 }
 
 export function discoverScreenVariants(repoRoot, screenId, prototypeSpec = '') {
+  const specDirName = resolveSpecDirName(repoRoot);
   const protoRoot = getPrototypesDir(repoRoot);
   const proto = String(prototypeSpec || '').trim().replace(/\\/g, '/');
   const variants = [];
@@ -360,15 +363,15 @@ export function discoverScreenVariants(repoRoot, screenId, prototypeSpec = '') {
   }
 
   if (!proto) {
-    // Check conventional `.spec/prototypes/<screen-id-lower>/` folder if present
+    // Check conventional `<specDir>/prototypes/<screen-id-lower>/` folder if present
     const convDir = path.join(protoRoot, String(screenId || '').toLowerCase());
-    for (const f of safeListProtoFilesInDir(protoRoot, convDir)) {
+    for (const f of safeListProtoFilesInDir(protoRoot, convDir, specDirName)) {
       addVariant(f.base, formatVariantLabel(f.base), f.relPath, true);
     }
     return variants;
   }
 
-  const prefix = `${SPEC_DIR}/${PROTOTYPES_SUBDIR}/`;
+  const prefix = `${specDirName}/${PROTOTYPES_SUBDIR}/`;
   const subRel = proto.startsWith(prefix) ? proto.slice(prefix.length) : proto;
   const isDirSpec =
     proto.endsWith('/') ||
@@ -384,7 +387,7 @@ export function discoverScreenVariants(repoRoot, screenId, prototypeSpec = '') {
   if (isDirSpec) {
     const cleanSubDir = subRel.replace(/\/+$/, '');
     const dirAbs = path.resolve(protoRoot, cleanSubDir);
-    const files = safeListProtoFilesInDir(protoRoot, dirAbs);
+    const files = safeListProtoFilesInDir(protoRoot, dirAbs, specDirName);
     if (files.length > 0) {
       for (const f of files) {
         addVariant(f.base, formatVariantLabel(f.base), f.relPath, true);
@@ -393,7 +396,7 @@ export function discoverScreenVariants(repoRoot, screenId, prototypeSpec = '') {
       addVariant(
         'a',
         'Variant A',
-        `${SPEC_DIR}/${PROTOTYPES_SUBDIR}/${cleanSubDir}/a.html`,
+        `${specDirName}/${PROTOTYPES_SUBDIR}/${cleanSubDir}/a.html`,
         false
       );
     }
@@ -421,7 +424,7 @@ export function discoverScreenVariants(repoRoot, screenId, prototypeSpec = '') {
   if (parentSubDir && parentSubDir !== '.') {
     // Inside a dedicated subfolder like `.spec/prototypes/triage/a.html` -> discover all sibling files in that subfolder
     const subDirAbs = path.resolve(protoRoot, parentSubDir);
-    const subFiles = safeListProtoFilesInDir(protoRoot, subDirAbs);
+    const subFiles = safeListProtoFilesInDir(protoRoot, subDirAbs, specDirName);
     if (!primaryExists) {
       addVariant(baseName, formatVariantLabel(tag || baseName), proto, false);
     }
@@ -433,7 +436,7 @@ export function discoverScreenVariants(repoRoot, screenId, prototypeSpec = '') {
   }
 
   // Top-level file inside `.spec/prototypes/`: check primary file + stem siblings (`foo.a.html`, `foo-v2.html`) + `.spec/prototypes/<stem>/` subfolder
-  const topFiles = safeListProtoFilesInDir(protoRoot, protoRoot);
+  const topFiles = safeListProtoFilesInDir(protoRoot, protoRoot, specDirName);
   const matchingSiblings = topFiles.filter((f) => {
     if (f.relPath === proto) return true;
     const p = extractVariantStemAndTag(f.base);
@@ -453,7 +456,7 @@ export function discoverScreenVariants(repoRoot, screenId, prototypeSpec = '') {
 
   // Also check if `.spec/prototypes/<stem>/` folder holds variants (e.g. `.spec/prototypes/foo/a.html`, `b.html`)
   const stemFolderAbs = path.join(protoRoot, stem);
-  for (const f of safeListProtoFilesInDir(protoRoot, stemFolderAbs)) {
+  for (const f of safeListProtoFilesInDir(protoRoot, stemFolderAbs, specDirName)) {
     addVariant(f.base, formatVariantLabel(f.base), f.relPath, true);
   }
 

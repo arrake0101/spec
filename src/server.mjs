@@ -290,7 +290,7 @@ function buildRenderedPrototypeHtml(repoRoot, protoDir, absPath, ext, rawContent
   let html = rawContent;
 
   // 1. Inline local <link rel="stylesheet" href="./sub.css" | "../tokens.css">
-  html = html.replace(/<link\b([^>]*?)\/?>/gi, (full, attrs) => {
+  html = html.replace(/<link\b((?:[^>"']|"[^"]*"|'[^']*')*?)\/?>/gi, (full, attrs) => {
     if (!/\brel\s*=\s*["']?stylesheet["']?/i.test(attrs)) return full;
     const hrefMatch = attrs.match(/\bhref\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i);
     const rawHref = hrefMatch ? hrefMatch[1] ?? hrefMatch[2] ?? hrefMatch[3] : '';
@@ -326,7 +326,9 @@ function buildRenderedPrototypeHtml(repoRoot, protoDir, absPath, ext, rawContent
   const moduleMap = new Map();
   const esmEntries = [];
 
-  html = html.replace(/<script\b([^>]*?)>([\s\S]*?)<\/script>/gi, (full, attrs, inlineBody) => {
+  html = html.replace(
+    /<script\b((?:[^>"']|"[^"]*"|'[^']*')*?)>([\s\S]*?)<\/script>/gi,
+    (full, attrs, inlineBody) => {
     const isModule = /\btype\s*=\s*["']?module["']?\b/i.test(attrs);
     const srcMatch = attrs.match(/\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i);
     const rawSrc = srcMatch ? srcMatch[1] ?? srcMatch[2] ?? srcMatch[3] : '';
