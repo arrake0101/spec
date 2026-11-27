@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, it } from 'node:test';
-import { hasTable, initDatabase, inspectDatabaseTables } from '../src/db.mjs';
+import {
+  hasTable,
+  hydrateFromSnapshotIfMissingDb,
+  initDatabase,
+  inspectDatabaseTables,
+} from '../src/db.mjs';
 import {
   addQuestion,
   applySpecBatch,
@@ -30,9 +37,9 @@ import {
   recordActiveRepo,
   resolveTargetRepo,
 } from '../src/registry.mjs';
-import { getSkillReferences } from '../src/skills.mjs';
+import { getSkillReferences, SKILL_MD } from '../src/skills.mjs';
 import { runCli } from '../src/cli.mjs';
-import { runUiCheck } from '../src/ui-check.mjs';
+import { runUiCheck, startLocalStaticServer } from '../src/ui-check.mjs';
 
 const PLUGIN_ROOT = 'C:/Users/Arrake/.gemini/config/plugins/spec';
 const PLUGIN_GATE_SCRIPT = `${PLUGIN_ROOT}/hooks/spec-gate.mjs`;
@@ -1139,6 +1146,7 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
       const pluginSkillMd = fs.readFileSync(path.join(pluginSkillDir, 'SKILL.md'), 'utf8');
       assert.match(pluginSkillMd, /\[references\/tech-stack-guide\.md\]\(references\/tech-stack-guide\.md\)/);
       assert.match(pluginSkillMd, /\[references\/ui-stack-guide\.md\]\(references\/ui-stack-guide\.md\)/);
+      assert.equal(normLf(pluginSkillMd), normLf(SKILL_MD));
 
       for (const ref of allRefs) {
         const pluginRefPath = path.join(pluginSkillDir, 'references', ref.filename);
@@ -1890,30 +1898,370 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
     assert.doesNotMatch(dotSvgPayload.rendered_content, /background:#ffffff/i);
     assert.match(dotSvgPayload.rendered_content, /background:transparent/);
 
-    // 6. `spec ui-check`: passes responsive prototype (ignoring 1x1 `.sr-only` label) & catches overflow/JS errors
+    // 6. `spec ui-check`: passes responsive prototype (ignoring 1x1 `.sr-only` label) & catches overflow/JS errors (must NOT skip/deadlock)
+    const tUi0 = Date.now();
     const uiOk = await runUiCheck({
       repoRoot: dir,
       entry: '.spec/prototypes/dash.html',
       viewports: '1280x800,720x800,390x844',
     });
-    if (!uiOk.skipped) {
-      assert.equal(uiOk.passed, true, `Expected clean dash.html to pass ui-check: ${JSON.stringify(uiOk)}`);
-      assert.equal(uiOk.targets[0].viewports[0].clipped_elements_count, 0);
+    const uiOkElapsedMs = Date.now() - tUi0;
+    assert.equal(uiOk.skipped, false, `Expected ui-check not to skip: ${JSON.stringify(uiOk)}`);
+    assert.ok(uiOkElapsedMs < 15000, `Expected ui-check to finish in < 15s, took ${uiOkElapsedMs}ms`);
+    assert.equal(uiOk.passed, true, `Expected clean dash.html to pass ui-check: ${JSON.stringify(uiOk)}`);
+    assert.equal(uiOk.targets[0].viewports[0].clipped_elements_count, 0);
 
-      writeDiskFile(
-        dir,
-        '.spec/prototypes/bad-overflow.html',
-        '<!doctype html><html><head><meta charset="utf-8"></head><body><div style="width:1600px;height:40px;background:#000;color:#fff">Wide Overflow</div><script>throw new Error("boom");</script></body></html>'
-      );
-      const uiBadExit = await runCli([
-        'ui-check',
-        '--entry',
-        '.spec/prototypes/bad-overflow.html',
-        '--dir',
-        dir,
-        '--json',
-      ]);
-      assert.equal(uiBadExit, 1);
+    writeDiskFile(
+      dir,
+      '.spec/prototypes/bad-overflow.html',
+      '<!doctype html><html><head><meta charset="utf-8"></head><body><div style="width:1600px;height:40px;background:#000;color:#fff">Wide Overflow</div><script>console.error("bad-console"); throw new Error("boom");</script></body></html>'
+    );
+    const uiBad = await runUiCheck({
+      repoRoot: dir,
+      entry: '.spec/prototypes/bad-overflow.html',
+      viewports: '1280x800,720x800,390x844',
+    });
+    assert.equal(uiBad.skipped, false);
+    assert.equal(uiBad.passed, false);
+    assert.ok(uiBad.targets[0].overflow_viewports.length > 0);
+    assert.ok(uiBad.targets[0].page_errors.length > 0);
+    assert.ok(uiBad.targets[0].console_errors.length > 0);
+
+    const uiBadExit = await runCli([
+      'ui-check',
+      '--entry',
+      '.spec/prototypes/bad-overflow.html',
+      '--dir',
+      dir,
+      '--json',
+    ]);
+    assert.equal(uiBadExit, 1);
+  });
+
+  it('runs async ui-check across prototype directories, built dist/ SPAs with oklch tokens, unreachable/invalid targets, and hardened static server paths', async () => {
+    const rawHttpGet = (port, rawPath) =>
+      new Promise((resolve, reject) => {
+        const req = http.request({ host: '127.0.0.1', port, path: rawPath, method: 'GET' }, (res) => {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () =>
+            resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') })
+          );
+        });
+        req.on('error', reject);
+        req.end();
+      });
+
+    // 1. Prototype variant directory (`--entry .spec/prototypes/s1/`) + default auto-discovery
+    const protoRepo = makeTempDir('spec-uicheck-proto-');
+    writeDiskFile(
+      protoRepo,
+      '.spec/tokens.css',
+      ':root { --bg: #0f172a; --fg: #f8fafc; } body { margin: 0; background: var(--bg); color: var(--fg); font-family: system-ui, sans-serif; }'
+    );
+    writeDiskFile(
+      protoRepo,
+      '.spec/prototypes/s1/v1.html',
+      '<!doctype html><html><head><meta charset="utf-8"><style>@import "../../tokens.css";</style></head><body><main style="padding:16px"><h1>Variant 1</h1><p>Clean responsive layout.</p></main></body></html>'
+    );
+    writeDiskFile(
+      protoRepo,
+      '.spec/prototypes/s1/v2.html',
+      '<!doctype html><html><head><meta charset="utf-8"><style>@import "../../tokens.css";</style></head><body><main style="padding:16px"><h1>Variant 2</h1><p>Alternate density layout.</p></main></body></html>'
+    );
+
+    const tProto0 = Date.now();
+    const protoDirRes = await runUiCheck({
+      repoRoot: protoRepo,
+      entry: '.spec/prototypes/s1/',
+      viewports: '1280x800,720x800,390x844',
+    });
+    assert.ok(Date.now() - tProto0 < 15000);
+    assert.equal(protoDirRes.skipped, false);
+    assert.equal(protoDirRes.passed, true, JSON.stringify(protoDirRes));
+    assert.equal(protoDirRes.targets.length, 2);
+    assert.equal(protoDirRes.targets[0].failed_local_assets.length, 0);
+    assert.equal(protoDirRes.targets[1].failed_local_assets.length, 0);
+
+    assert.equal(
+      await runCli(['ui-check', '--entry', '.spec/prototypes/s1/', '--dir', protoRepo, '--json']),
+      0
+    );
+
+    // Default auto-discovery without --entry finds `.spec/prototypes/s1/{v1,v2}.html`
+    const autoProtoRes = await runUiCheck({ repoRoot: protoRepo, viewports: '1280x800' });
+    assert.equal(autoProtoRes.skipped, false);
+    assert.equal(autoProtoRes.passed, true);
+    assert.equal(autoProtoRes.targets.length, 2);
+
+    // 2. Built SPA `dist/` with root-relative `/assets/*` and `oklch(...)` background + `#fff` text
+    const spaDir = makeTempDir('spec-uicheck-dist-');
+    writeDiskFile(
+      spaDir,
+      'dist/assets/app.css',
+      'body { margin: 0; background: #ffffff; color: #0f172a; font-family: system-ui, sans-serif; } .badge-dark { background: oklch(26.9% 0 none); color: #ffffff; padding: 6px 12px; display: inline-block; }'
+    );
+    writeDiskFile(
+      spaDir,
+      'dist/assets/app.js',
+      'document.getElementById("root").innerHTML = "<main style=\\"padding:16px\\"><span class=\\"badge-dark\\">OKLCH White Contrast</span></main>";'
+    );
+    writeDiskFile(
+      spaDir,
+      'dist/index.html',
+      '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/assets/app.css"></head><body><div id="root"></div><script src="/assets/app.js"></script></body></html>'
+    );
+
+    const distDirRes = await runUiCheck({ repoRoot: spaDir, entry: 'dist', viewports: '1280x800,390x844' });
+    assert.equal(distDirRes.skipped, false);
+    assert.equal(distDirRes.passed, true, `Expected dist/ SPA to pass: ${JSON.stringify(distDirRes)}`);
+    assert.equal(distDirRes.targets[0].failed_local_assets.length, 0);
+    assert.equal(distDirRes.targets[0].renders_non_empty, true);
+    assert.equal(distDirRes.targets[0].low_contrast_count, 0);
+
+    const distFileRes = await runUiCheck({
+      repoRoot: spaDir,
+      entry: 'dist/index.html',
+      viewports: '1280x800',
+    });
+    assert.equal(distFileRes.skipped, false);
+    assert.equal(distFileRes.passed, true, JSON.stringify(distFileRes));
+    assert.equal(distFileRes.targets[0].failed_local_assets.length, 0);
+
+    const distFallbackRes = await runUiCheck({ repoRoot: spaDir, viewports: '1280x800' });
+    assert.equal(distFallbackRes.skipped, false);
+    assert.equal(distFallbackRes.passed, true, JSON.stringify(distFallbackRes));
+    assert.equal(distFallbackRes.targets[0].failed_local_assets.length, 0);
+
+    assert.equal(await runCli(['ui-check', '--entry', 'dist', '--dir', spaDir, '--json']), 0);
+
+    // 3. Error exit `1` for invalid `--url`, missing `--entry`, and unreachable local URL
+    assert.equal(await runCli(['ui-check', '--url', 'invalid://foo', '--dir', spaDir, '--json']), 1);
+    assert.equal(await runCli(['ui-check', '--entry', 'nonexistent.html', '--dir', spaDir, '--json']), 1);
+
+    const unusedPort = await new Promise((resolve, reject) => {
+      const s = net.createServer();
+      s.on('error', reject);
+      s.listen(0, '127.0.0.1', () => {
+        const addr = s.address();
+        const p = typeof addr === 'object' && addr ? addr.port : 0;
+        s.close(() => resolve(p));
+      });
+    });
+    const unreachableUrl = `http://127.0.0.1:${unusedPort}/missing`;
+    const unreachableRes = await runUiCheck({
+      repoRoot: spaDir,
+      url: unreachableUrl,
+      viewports: '1280x800',
+      timeoutMs: 3000,
+    });
+    assert.equal(unreachableRes.skipped, false);
+    assert.equal(unreachableRes.passed, false);
+    assert.ok(unreachableRes.targets[0].navigation_error);
+    assert.equal(unreachableRes.targets[0].viewports.length, 0);
+    assert.equal(unreachableRes.targets[0].renders_non_empty, false);
+    assert.equal(await runCli(['ui-check', '--url', unreachableUrl, '--dir', spaDir, '--json']), 1);
+
+    // 4. Static server malformed URI -> 400, traversal -> 403, server stays alive
+    const staticRoot = path.join(spaDir, 'dist');
+    const srv = await startLocalStaticServer(staticRoot);
+    try {
+      const badUriResp = await rawHttpGet(srv.port, '/%ZZ');
+      assert.equal(badUriResp.status, 400);
+
+      const travResp = await rawHttpGet(srv.port, '/%2f..%2foutside.txt');
+      assert.equal(travResp.status, 403);
+
+      const okResp = await rawHttpGet(srv.port, '/index.html');
+      assert.equal(okResp.status, 200);
+    } finally {
+      await srv.close();
     }
+  });
+
+  it('validates missing CLI flag values, hardens server URL/attr handling, and keeps snapshot hydration atomic', async () => {
+    const dir = makeTempDir('spec-f4-hardening-');
+    assert.equal(await runCli(['init', '--dir', dir, '--json']), 0);
+    setCharter(dir, {
+      goal: 'F4 健壮性验证',
+      form: 'cli',
+      non_goals: ['不做多余重构'],
+    });
+    upsertModule(dir, { id: 'M1', title: '核心模块' });
+    upsertFeature(dir, {
+      id: 'F1',
+      parent_id: 'M1',
+      title: '基础能力',
+      rule: '正常规则',
+      verify_cmd: 'node -e "process.exit(0)"',
+    });
+    verifyFeatures(dir);
+    commitWave(dir, { message: 'Initial clean wave' });
+
+    const runBinLocal = (args, cwd = dir, stdinInput = undefined) =>
+      spawnSync(process.execPath, [SPEC_BIN, ...args], {
+        cwd,
+        input: stdinInput,
+        encoding: 'utf8',
+      });
+    const parseLastJsonLine = (s) =>
+      JSON.parse(
+        String(s)
+          .trim()
+          .split(/\r?\n/)
+          .filter((line) => line.trim().startsWith('{'))
+          .pop() || '{}'
+      );
+
+    // 1. CLI value-flag & short-flag guards
+    assert.equal(await runCli(['ui', '--port', '--json']), 1);
+    const badPortMissing = runBinLocal(['ui', '--port', '--json']);
+    assert.equal(badPortMissing.status, 1);
+    assert.match(parseLastJsonLine(badPortMissing.stderr).error, /--port/);
+
+    assert.equal(await runCli(['ui', '--port', 'abc', '--json']), 1);
+    assert.equal(await runCli(['ui', '--port', '70000', '--json']), 1);
+    assert.equal(await runCli(['ui', '--port', '', '--json']), 1);
+
+    assert.equal(await runCli(['status', '--dir', '--json']), 1);
+    assert.equal(await runCli(['status', '--dir', '', '--json']), 1);
+
+    const beforeCommits = computeStatus(dir).git.total_commits;
+    const badCommitRes = runBinLocal(['commit', '-m', '--json']);
+    assert.equal(badCommitRes.status, 1);
+    assert.match(parseLastJsonLine(badCommitRes.stderr).error, /-m/);
+    assert.equal(computeStatus(dir).git.total_commits, beforeCommits);
+
+    const badExportRes = runBinLocal(['export', '-o', '--json', '--dir', dir]);
+    assert.equal(badExportRes.status, 1);
+    assert.match(parseLastJsonLine(badExportRes.stderr).error, /-o/);
+    assert.equal(fs.existsSync(path.join(dir, '--json')), false);
+
+    const badApplyRes = runBinLocal(['apply', '-f', '--json', '--dir', dir]);
+    assert.equal(badApplyRes.status, 1);
+    assert.match(parseLastJsonLine(badApplyRes.stderr).error, /-f/);
+
+    assert.equal(await runCli(['ui-check', '--entry', '--json']), 1);
+    assert.equal(await runCli(['ui-check', '--url', '--json']), 1);
+    assert.equal(await runCli(['db', '--table', '--json']), 1);
+
+    // Regression: `apply -f -` stdin, negative/dash `--rule "-p 42370 ..."`, and boolean flags still work
+    const applyStdinRes = runBinLocal(
+      ['apply', '-f', '-', '--dir', dir, '--json'],
+      dir,
+      JSON.stringify({
+        features: [
+          {
+            id: 'F1',
+            parent: 'M1',
+            title: '基础能力',
+            rule: '-p 42370 参数兼容',
+            plan: 'active',
+            verify: 'node -e "process.exit(0)"',
+          },
+        ],
+      })
+    );
+    assert.equal(applyStdinRes.status, 0, applyStdinRes.stderr);
+    assert.equal(
+      computeStatus(dir).features.find((f) => f.id === 'F1').rule,
+      '-p 42370 参数兼容'
+    );
+
+    // 2. Server malformed URI -> 400 + server alive, and HTML attribute escaping in `readPrototypePayload`
+    writeDiskFile(dir, '.spec/prototypes/theme.css', 'body { color: #111; }');
+    writeDiskFile(dir, '.spec/prototypes/app.js', 'console.log("ok");');
+    writeDiskFile(
+      dir,
+      '.spec/prototypes/attr.html',
+      `<!doctype html><html><head><link rel="stylesheet" href='./theme.css?x=" data-evil="1'></head><body><script src='./app.js?x=" data-evil="2'></script></body></html>`
+    );
+    const attrPayload = readPrototypePayload(dir, '.spec/prototypes/attr.html');
+    assert.match(attrPayload.rendered_content, /data-prototype-inline="\.\/theme\.css\?x=&quot; data-evil=&quot;1"/);
+    assert.match(attrPayload.rendered_content, /data-prototype-inline="\.\/app\.js\?x=&quot; data-evil=&quot;2"/);
+    assert.doesNotMatch(attrPayload.rendered_content, /data-prototype-inline="[^"]*" data-evil=/);
+
+    const uiSrv = await startUiServer(dir, 0);
+    try {
+      const badReqStatus = await new Promise((resolve, reject) => {
+        const req = http.request(
+          { host: '127.0.0.1', port: uiSrv.port, path: '/%E0%A4%A', method: 'GET' },
+          (res) => {
+            res.resume();
+            res.on('end', () => resolve(res.statusCode));
+          }
+        );
+        req.on('error', reject);
+        req.end();
+      });
+      assert.equal(badReqStatus, 400);
+
+      const healthRes = await fetch(`http://127.0.0.1:${uiSrv.port}/api/state`);
+      assert.equal(healthRes.status, 200);
+    } finally {
+      await uiSrv.close();
+    }
+
+    // 3. Atomic snapshot hydration in `db.mjs`
+    const snapFailDir = makeTempDir('spec-atomic-hydrate-');
+    const dbFile = path.join(snapFailDir, '.spec', 'state.db');
+
+    // Case A: corrupt JSON
+    writeDiskFile(snapFailDir, '.spec/snapshot.json', '{not-json');
+    assert.throws(() => hydrateFromSnapshotIfMissingDb(snapFailDir), /snapshot\.json 解析失败/);
+    assert.throws(() => upsertModule(snapFailDir, { id: 'M_X', title: 'X' }), /snapshot\.json 解析失败/);
+    assert.equal(fs.existsSync(dbFile), false);
+    assert.equal(
+      fs.readdirSync(path.join(snapFailDir, '.spec')).some((n) => n.includes('.hydrating.')),
+      false
+    );
+
+    // Case B: non-object JSON (`null`)
+    writeDiskFile(snapFailDir, '.spec/snapshot.json', 'null');
+    assert.throws(() => hydrateFromSnapshotIfMissingDb(snapFailDir), /无效的 snapshot\.json/);
+    assert.equal(fs.existsSync(dbFile), false);
+
+    // Case C: schema constraint error mid-populate (`questions.ask` NOT NULL)
+    writeDiskFile(
+      snapFailDir,
+      '.spec/snapshot.json',
+      JSON.stringify({
+        schema_version: 4,
+        modules: [{ id: 'M1', title: 'Ok' }],
+        questions: [{ id: 'Q_BAD' }],
+      })
+    );
+    assert.throws(() => hydrateFromSnapshotIfMissingDb(snapFailDir));
+    assert.equal(fs.existsSync(dbFile), false);
+    assert.equal(
+      fs.readdirSync(path.join(snapFailDir, '.spec')).some((n) => n.includes('.hydrating.')),
+      false
+    );
+
+    // Case D: recovery with valid snapshot JSON
+    writeDiskFile(
+      snapFailDir,
+      '.spec/snapshot.json',
+      JSON.stringify({
+        schema_version: 4,
+        charter: { goal: '恢复测试', form: 'cli', non_goals: ['无'] },
+        modules: [{ id: 'M_OK', title: '恢复模块', kind: 'module' }],
+        features: [
+          {
+            id: 'F_OK',
+            parent_id: 'M_OK',
+            title: '恢复功能',
+            rule: '有效',
+            plan: 'active',
+            verify_cmd: 'node -e "process.exit(0)"',
+          },
+        ],
+      })
+    );
+    hydrateFromSnapshotIfMissingDb(snapFailDir);
+    assert.equal(fs.existsSync(dbFile), true);
+    const recovered = computeStatus(snapFailDir);
+    assert.equal(recovered.modules.length, 1);
+    assert.equal(recovered.features[0].id, 'F_OK');
   });
 });

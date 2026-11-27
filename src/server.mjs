@@ -8,7 +8,7 @@ import {
   discoverScreenVariants,
   normalizePrototypeRelPath,
 } from './engine.mjs';
-import { getTokensCssPath, inspectDatabaseTables } from './db.mjs';
+import { getPrototypesDir, getTokensCssPath, inspectDatabaseTables } from './db.mjs';
 import { dedupeRepoPaths, resolveTargetRepo } from './registry.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -269,6 +269,15 @@ function rewriteAndCollectEsmSource(protoDir, curBaseDir, jsSource, moduleMap) {
   return out;
 }
 
+function escapeHtmlAttr(str = '') {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 function buildRenderedPrototypeHtml(repoRoot, protoDir, absPath, ext, rawContent) {
   if (ext === '.svg') {
     return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:12px;min-height:100%;display:flex;align-items:center;justify-content:center;background:transparent;color:inherit;box-sizing:border-box}svg{max-width:100%;height:auto}</style></head><body>${rawContent}</body></html>`;
@@ -297,7 +306,7 @@ function buildRenderedPrototypeHtml(repoRoot, protoDir, absPath, ext, rawContent
         rawCss,
         new Set([visitKey])
       ).replace(/<\/style/gi, '<\\/style');
-      return `<style data-prototype-inline="${rawHref}">\n${cssText}\n</style>`;
+      return `<style data-prototype-inline="${escapeHtmlAttr(rawHref)}">\n${cssText}\n</style>`;
     } catch {
       return full;
     }
@@ -328,7 +337,7 @@ function buildRenderedPrototypeHtml(repoRoot, protoDir, absPath, ext, rawContent
       if (!jsFile || path.extname(jsFile).toLowerCase() !== '.js') return full;
       try {
         const jsText = fs.readFileSync(jsFile, 'utf8').replace(/<\/script/gi, '<\\/script');
-        return `<script data-prototype-inline="${rawSrc}">\n${jsText}\n</script>`;
+        return `<script data-prototype-inline="${escapeHtmlAttr(rawSrc)}">\n${jsText}\n</script>`;
       } catch {
         return full;
       }
@@ -467,7 +476,7 @@ export function readPrototypePayload(repoRoot, rawRelPath) {
     normRel = firstExisting.path;
   }
 
-  const protoDir = path.resolve(repoRoot, '.spec', 'prototypes');
+  const protoDir = getPrototypesDir(repoRoot);
   const absPath = path.resolve(repoRoot, normRel);
   const ext = path.extname(absPath).toLowerCase();
   const mimeType = MIME_TYPES[ext] || 'text/html; charset=utf-8';
@@ -502,7 +511,7 @@ export function readPrototypePayload(repoRoot, rawRelPath) {
 }
 
 function collectProtoDirStats(repoRoot) {
-  const protoDir = path.resolve(repoRoot, '.spec', 'prototypes');
+  const protoDir = getPrototypesDir(repoRoot);
   const out = [];
   const tokensCss = getTokensCssPath(repoRoot);
   if (fs.existsSync(tokensCss)) {
@@ -682,15 +691,23 @@ export function startUiServer(repoRoot, port = 4310) {
         try {
           client.res.write('data: update\n\n');
         } catch {
-          // ignore broken pipe
+          clients.delete(client);
         }
       }
     }
   }, 600);
 
   const server = http.createServer((req, res) => {
-    const parsed = new URL(req.url || '/', 'http://127.0.0.1');
-    const pathname = parsed.pathname;
+    let parsed;
+    let pathname;
+    try {
+      parsed = new URL(req.url || '/', 'http://127.0.0.1');
+      pathname = decodeURIComponent(parsed.pathname || '/');
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Bad Request');
+      return;
+    }
 
     if (pathname === '/preload.js') {
       res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
@@ -785,6 +802,7 @@ export function startUiServer(repoRoot, port = 4310) {
       clientRecord.lastDigest = computeSseClientDigest(clientRecord, repoRoot);
       clients.add(clientRecord);
       req.on('close', () => clients.delete(clientRecord));
+      res.on('close', () => clients.delete(clientRecord));
       return;
     }
 
@@ -794,7 +812,7 @@ export function startUiServer(repoRoot, port = 4310) {
       return;
     }
 
-    const relPath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+    const relPath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '') || 'index.html';
     const safePath = path.resolve(DIST_UI_DIR, relPath);
     if (!isStrictSubpath(DIST_UI_DIR, safePath)) {
       res.writeHead(403);
@@ -809,7 +827,14 @@ export function startUiServer(repoRoot, port = 4310) {
 
     const ext = path.extname(targetFile).toLowerCase();
     res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
-    fs.createReadStream(targetFile).pipe(res);
+    const stream = fs.createReadStream(targetFile);
+    stream.on('error', () => {
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+      }
+      res.end('Internal Server Error');
+    });
+    stream.pipe(res);
   });
 
   return new Promise((resolve, reject) => {

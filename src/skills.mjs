@@ -126,9 +126,9 @@ description: >-
    - 首波聚焦最小端到端闭环（\`plan: "active"\`，必填可执行 \`verify_cmd\`）；锦上添花的二期能力标为 \`plan: "later"\`，明确不做项写入 \`non_goals\` 或 \`plan: "cut"\`（\`later / cut\` 绝不阻塞本波 \`spec commit\`）。
 3. **能力模块与正交界面解耦（\`Modules\` × \`Screens\`）**：
    - \`spec mod set <M-ID>\` 聚焦纯粹业务/技术能力模块，\`spec feat set <F-ID> --parent <M-ID>\` 挂载原子功能；
-   - 跨模块聚合的窗口或页面用 \`spec screen set <S-ID> --title "..." --layout "..." --features F1,F2 [--figma <url>] [--prototype .spec/prototypes/s1/]\` 正交关联（自动生成 \`Screen × Feature\` RTM 覆盖矩阵）。
+   - 跨模块聚合的窗口或页面用 \`spec screen set <S-ID> --title "..." --layout "..." --features F1,F2 [--figma https://www.figma.com/design/AltEGKCjOODnSzFMt3YVaA] [--prototype .spec/prototypes/s1/]\` 正交关联（自动生成 \`Screen × Feature\` RTM 覆盖矩阵）。
 4. **Mobbin + Figma + \`.spec/tokens.css\` + 多变体原型**：
-   - 若接入 \`mobbin_mobbin\`，先搜 2~3 个真实上线产品界面锁定分栏密度；若提供 Figma 链接，提取变量写入 \`.spec/tokens.css\` 并绑定 \`--figma <url>\`（从零建 Figma 稿前先跑 \`whoami\` 核查配额，Starter 限额或无 Figma 环境立即回退本地原型）；
+   - 若接入 \`mobbin_mobbin\`，先搜 2~3 个真实上线产品界面锁定分栏密度；若提供 Figma 链接（如 \`https://www.figma.com/design/AltEGKCjOODnSzFMt3YVaA\`），提取变量写入 \`.spec/tokens.css\` 并绑定 \`--figma https://www.figma.com/design/AltEGKCjOODnSzFMt3YVaA\`（从零建 Figma 稿前先跑 \`whoami\` 核查配额，Starter 限额或无 Figma 环境立即回退本地原型）；
    - 先写本地离线零 CDN 的 \`.spec/tokens.css\`，按需在 \`.spec/prototypes/<screen>/{a,b}.html\` 生成方案变体（门禁在 \`can_code=false\` 拍板前允许写 \`.spec/tokens.css\` 与 \`.spec/prototypes/**\`），严禁紫蓝渐变、毛玻璃滥用、Emoji 充当图标及假 KPI 仪表盘凑数。
 5. **有状态闭环检查（\`Flows\`）**：
    - Web / Desktop 有状态应用（\`screen_count > 0\` 且 \`active >= 2\`）必须定义闭合 \`flows\`（消除非终态死胡同 \`dead_end\`、孤岛 \`island\`、无终态出口的死循环陷阱 \`sink_trap_cycle\` 及无功能承接边 \`unbacked_edge\`；确属纯静态无状态工具时在 \`--note\` 注明 \`stateless\`）。
@@ -174,6 +174,7 @@ spec apply -f - <<'EOF'
       "id": "S_TRIAGE",
       "title": "告警分诊主控台",
       "layout": "顶部紧凑筛选条 + 中部分诊队列 + 右侧详情抽屉",
+      "figma": "https://www.figma.com/design/AltEGKCjOODnSzFMt3YVaA",
       "prototype": ".spec/prototypes/triage/",
       "features": ["F1", "F2"]
     }
@@ -214,14 +215,20 @@ EOF
 
 # 3. 拍板结清 -> 编写代码 -> 多视口 UI 自检 + 自动去重验收
 spec q resolve Q1 --answer "采用 Coss UI + .spec/tokens.css"
-spec ui-check --entry .spec/prototypes/triage/a.html  # 校验 1280x800,720x800,390x844 零横向溢出与对比度
+spec ui-check --entry .spec/prototypes/triage/       # 校验原型目录全部变体（1280x800,720x800,390x844 零横向溢出与对比度）
+spec ui-check --entry dist                            # 校验构建产物 dist/（支持 /assets/* 与相对资源）
 spec verify                                           # 相同 verify 命令自动合并只跑 1 次
 
 # 4. 本波 active 全绿后真分波归档（later/cut 不阻塞提交）与按界面/模块导出复用
 spec commit -m "完成告警分诊主控台首波闭环"
 spec export --screen S_TRIAGE -o triage.spec-pack.json
-\`\`\`
-`;
+
+# 5. Wave 2 演进：激活 later、规则变更触发 stale -> 重验全绿后二次存档
+spec feat set F3 --plan active --verify "npm test"
+spec feat set F1 --rule "值班长或授权代理可执行全局静默并写入操作审计"  # 触发 F1 及下游 F2 变为 stale
+spec verify                                           # 自动重跑 stale 项并按命令去重
+spec commit -m "Wave 2: 激活历史周报导出并收紧鉴权审计规则"
+\`\`\``;
 
 const TARGET_PATHS = {
   pi: ['.pi', 'skills', 'spec', 'SKILL.md'],

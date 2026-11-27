@@ -439,6 +439,9 @@ export function migrateSchemaIfNeeded(db) {
 }
 
 export function populateDbFromSnapshotObject(db, raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('无效的 snapshot.json 格式（必须为 JSON 对象）');
+  }
   const now = new Date().toISOString();
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA_SQL);
@@ -705,6 +708,16 @@ export function populateDbFromSnapshotObject(db, raw) {
   }
 }
 
+function unlinkDbFilesQuietly(basePath) {
+  for (const suffix of ['', '-wal', '-shm']) {
+    try {
+      fs.rmSync(`${basePath}${suffix}`, { force: true });
+    } catch {
+      // ignore
+    }
+  }
+}
+
 export function initDatabase(repoRoot) {
   const legacyDir = path.join(repoRoot, LEGACY_SPEC_DIR);
   const newDir = path.join(repoRoot, SPEC_DIR);
@@ -713,14 +726,24 @@ export function initDatabase(repoRoot) {
   }
   fs.mkdirSync(newDir, { recursive: true });
   const dbPath = path.join(newDir, DB_FILENAME);
+  const existedBefore = fs.existsSync(dbPath);
   const db = new DatabaseSync(dbPath);
   try {
     db.exec('PRAGMA journal_mode = WAL;');
     db.exec('PRAGMA busy_timeout = 5000;');
     migrateSchemaIfNeeded(db);
-  } finally {
-    db.close();
+  } catch (err) {
+    try {
+      db.close();
+    } catch {
+      // ignore
+    }
+    if (!existedBefore) {
+      unlinkDbFilesQuietly(dbPath);
+    }
+    throw err;
   }
+  db.close();
   return dbPath;
 }
 
@@ -729,13 +752,47 @@ export function hydrateFromSnapshotIfMissingDb(repoRoot) {
   const snapPath = getSnapshotPath(repoRoot);
   if (fs.existsSync(dbPath) || !fs.existsSync(snapPath)) return;
 
-  initDatabase(repoRoot);
-  const raw = JSON.parse(fs.readFileSync(snapPath, 'utf8'));
-  const db = new DatabaseSync(getDbPath(repoRoot));
+  let raw;
   try {
-    populateDbFromSnapshotObject(db, raw);
+    raw = JSON.parse(fs.readFileSync(snapPath, 'utf8'));
+  } catch (err) {
+    throw new Error(`snapshot.json 解析失败（${snapPath}）: ${err.message}`);
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`无效的 snapshot.json 格式（${snapPath}）：必须为 JSON 对象`);
+  }
+
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  const tmpDbPath = path.join(
+    path.dirname(dbPath),
+    `${DB_FILENAME}.hydrating.${process.pid}.${Date.now()}`
+  );
+
+  try {
+    const tmpDb = new DatabaseSync(tmpDbPath);
+    try {
+      tmpDb.exec('PRAGMA busy_timeout = 5000;');
+      migrateSchemaIfNeeded(tmpDb);
+      populateDbFromSnapshotObject(tmpDb, raw);
+    } finally {
+      tmpDb.close();
+    }
+
+    if (!fs.existsSync(dbPath)) {
+      fs.renameSync(tmpDbPath, dbPath);
+    }
+    const finalDb = new DatabaseSync(dbPath);
+    try {
+      finalDb.exec('PRAGMA journal_mode = WAL;');
+      finalDb.exec('PRAGMA busy_timeout = 5000;');
+    } finally {
+      finalDb.close();
+    }
+  } catch (err) {
+    unlinkDbFilesQuietly(tmpDbPath);
+    throw err;
   } finally {
-    db.close();
+    unlinkDbFilesQuietly(tmpDbPath);
   }
 }
 

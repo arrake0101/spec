@@ -2917,7 +2917,10 @@ export function verifyFeatures(repoRoot, { targetId = null, all = false } = {}) 
       const durationMs = Date.now() - t0;
       const exitCode = typeof run.status === 'number' ? run.status : 1;
       const passed = exitCode === 0 ? 1 : 0;
-      const combined = stripAnsi(`${run.stdout || ''}${run.stderr ? `\n${run.stderr}` : ''}`).trim();
+      const rawOutput =
+        `${run.stdout || ''}${run.stderr ? `\n${run.stderr}` : ''}` ||
+        (run.error ? run.error.message : '');
+      const combined = stripAnsi(rawOutput).trim();
       const excerpt = combined.length > 2000 ? combined.slice(-2000) : combined;
       const ts = nowIso();
 

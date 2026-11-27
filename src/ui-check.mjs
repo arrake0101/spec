@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { getPrototypesDir } from './db.mjs';
 
 export const DEFAULT_UI_VIEWPORTS = '1280x800,720x800,390x844';
@@ -89,11 +89,25 @@ function collectHtmlFiles(dirAbs, maxDepth = 2) {
   return found;
 }
 
-function startLocalStaticServer(serveRoot) {
+export function startLocalStaticServer(serveRoot) {
   const resolvedRoot = path.resolve(serveRoot);
+  let realRoot = resolvedRoot;
+  try {
+    realRoot = fs.realpathSync(resolvedRoot);
+  } catch {
+    realRoot = resolvedRoot;
+  }
+
   const server = http.createServer((req, res) => {
-    const parsed = new URL(req.url || '/', 'http://127.0.0.1');
-    let pathname = decodeURIComponent(parsed.pathname || '/');
+    let pathname = '/';
+    try {
+      const parsed = new URL(req.url || '/', 'http://127.0.0.1');
+      pathname = decodeURIComponent(parsed.pathname || '/');
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Bad Request');
+      return;
+    }
     if (pathname === '/') pathname = '/index.html';
 
     const candidate = path.resolve(resolvedRoot, pathname.replace(/^\/+/, ''));
@@ -103,7 +117,7 @@ function startLocalStaticServer(serveRoot) {
       return;
     }
 
-    if (!fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) {
+    if (!fs.existsSync(candidate)) {
       if (pathname === '/favicon.ico') {
         res.writeHead(204);
         res.end();
@@ -114,12 +128,38 @@ function startLocalStaticServer(serveRoot) {
       return;
     }
 
-    const ext = path.extname(candidate).toLowerCase();
+    let realCandidate;
+    try {
+      realCandidate = fs.realpathSync(candidate);
+    } catch {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+      return;
+    }
+    if (!isStrictSubpath(realRoot, realCandidate)) {
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Forbidden');
+      return;
+    }
+    if (!fs.statSync(realCandidate).isFile()) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+      return;
+    }
+
+    const ext = path.extname(realCandidate).toLowerCase();
     res.writeHead(200, {
       'Content-Type': STATIC_MIME_TYPES[ext] || 'application/octet-stream',
       'Cache-Control': 'no-store',
     });
-    fs.createReadStream(candidate).pipe(res);
+    const stream = fs.createReadStream(realCandidate);
+    stream.on('error', () => {
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+      }
+      res.end('Internal Server Error');
+    });
+    stream.pipe(res);
   });
 
   return new Promise((resolve, reject) => {
@@ -218,16 +258,58 @@ JS_MEASURE = """
     return false;
   }
 
+  let _colorCtx = null;
   function parseRgba(str) {
     if (!str) return null;
-    const m = str.match(/rgba?\\((\\d+(?:\\.\\d+)?)[,\\s]+(\\d+(?:\\.\\d+)?)[,\\s]+(\\d+(?:\\.\\d+)?)(?:[,/\\s]+(\\d+(?:\\.\\d+)?))?\\)/i);
-    if (!m) return null;
-    return {
-      r: parseFloat(m[1]),
-      g: parseFloat(m[2]),
-      b: parseFloat(m[3]),
-      a: m[4] !== undefined ? parseFloat(m[4]) : 1,
-    };
+    const trimmed = String(str).trim();
+    if (!trimmed || trimmed === 'none') return null;
+    if (trimmed === 'transparent') return { r: 0, g: 0, b: 0, a: 0 };
+    const m = trimmed.match(/^rgba?\\(\\s*(\\d+(?:\\.\\d+)?)[,\\s]+(\\d+(?:\\.\\d+)?)[,\\s]+(\\d+(?:\\.\\d+)?)(?:[,/\\s]+(\\d+(?:\\.\\d+)?%?))?\\s*\\)$/i);
+    if (m) {
+      let a = 1;
+      if (m[4] !== undefined) {
+        a = m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
+      }
+      return {
+        r: parseFloat(m[1]),
+        g: parseFloat(m[2]),
+        b: parseFloat(m[3]),
+        a,
+      };
+    }
+    const srgb = trimmed.match(/^color\\(\\s*srgb\\s+([\\d.eE+-]+)\\s+([\\d.eE+-]+)\\s+([\\d.eE+-]+)(?:\\s*\\/\\s*([\\d.eE+-]+%?))?\\s*\\)$/i);
+    if (srgb) {
+      let a = 1;
+      if (srgb[4] !== undefined) {
+        a = srgb[4].endsWith('%') ? parseFloat(srgb[4]) / 100 : parseFloat(srgb[4]);
+      }
+      return {
+        r: Math.max(0, Math.min(255, parseFloat(srgb[1]) * 255)),
+        g: Math.max(0, Math.min(255, parseFloat(srgb[2]) * 255)),
+        b: Math.max(0, Math.min(255, parseFloat(srgb[3]) * 255)),
+        a: Math.max(0, Math.min(1, a)),
+      };
+    }
+    try {
+      if (!_colorCtx) {
+        const c = document.createElement('canvas');
+        c.width = 1;
+        c.height = 1;
+        _colorCtx = c.getContext('2d', { willReadFrequently: true });
+      }
+      if (!_colorCtx) return null;
+      _colorCtx.fillStyle = '#010203';
+      _colorCtx.fillStyle = trimmed;
+      if (_colorCtx.fillStyle === '#010203' && trimmed.toLowerCase() !== '#010203') {
+        return null;
+      }
+      _colorCtx.clearRect(0, 0, 1, 1);
+      _colorCtx.fillRect(0, 0, 1, 1);
+      const d = _colorCtx.getImageData(0, 0, 1, 1).data;
+      return { r: d[0], g: d[1], b: d[2], a: d[3] / 255 };
+    } catch {
+      return null;
+    }
   }
   function blendOver(fg, bg) {
     const a = fg.a;
@@ -308,7 +390,7 @@ JS_MEASURE = """
     const cs = getComputedStyle(el);
     if (isSrOnly(el, cs, rect)) continue;
     const fg = parseRgba(cs.color);
-    if (!fg) continue;
+    if (!fg || fg.a <= 0) continue;
     const bgInfo = resolveEffectiveBg(el);
     if (bgInfo.hasBgImage) continue;
     const finalFg = fg.a < 1 ? blendOver(fg, bgInfo.color) : fg;
@@ -436,20 +518,21 @@ with sync_playwright() as p:
                 nav_error = str(exc)
 
             vp_results = []
-            for vp in viewports:
-                page.set_viewport_size({"width": vp["width"], "height": vp["height"]})
-                page.wait_for_timeout(80)
-                try:
-                    page.evaluate("() => new Promise((r) => requestAnimationFrame(() => r()))")
-                except Exception:
-                    pass
-                m = page.evaluate(JS_MEASURE)
-                vp_results.append({"viewport": vp["label"], **m})
+            if nav_error is None:
+                for vp in viewports:
+                    page.set_viewport_size({"width": vp["width"], "height": vp["height"]})
+                    page.wait_for_timeout(80)
+                    try:
+                        page.evaluate("() => new Promise((r) => requestAnimationFrame(() => r()))")
+                    except Exception:
+                        pass
+                    m = page.evaluate(JS_MEASURE)
+                    vp_results.append({"viewport": vp["label"], **m})
 
             ctx.close()
 
             overflow_vps = [v["viewport"] for v in vp_results if v["has_horizontal_overflow"] or v["overflow_elements_count"] > 0]
-            non_empty = all(v["renders_non_empty"] for v in vp_results)
+            non_empty = (nav_error is None) and bool(vp_results) and all(v["renders_non_empty"] for v in vp_results)
             low_contrast_total = max((v["low_contrast_count"] for v in vp_results), default=0)
 
             tgt_passed = (
@@ -481,20 +564,99 @@ with sync_playwright() as p:
         browser.close()
 `;
 
-function invokePythonPlaywrightAudit(payload, timeoutMs) {
+async function invokePythonPlaywrightAudit(payload, timeoutMs) {
   const pythonBins = process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python'];
+  const effectiveTimeoutMs = Math.max(
+    35000,
+    timeoutMs * 2 * Math.max(1, payload.targets.length) + 15000
+  );
   let lastErr = '';
 
   for (const bin of pythonBins) {
-    const run = spawnSync(bin, ['-c', PYTHON_UI_AUDIT_SCRIPT], {
-      input: JSON.stringify(payload),
-      encoding: 'utf8',
-      timeout: Math.max(30000, timeoutMs * Math.max(1, payload.targets.length) + 15000),
-      windowsHide: true,
-      env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+    const run = await new Promise((resolve) => {
+      let settled = false;
+      let timedOut = false;
+      const stdoutChunks = [];
+      const stderrChunks = [];
+      let timer = null;
+      let killTimer = null;
+
+      let child;
+      try {
+        child = spawn(bin, ['-c', PYTHON_UI_AUDIT_SCRIPT], {
+          stdio: ['pipe', 'pipe', 'pipe'],
+          windowsHide: true,
+          env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+        });
+      } catch (err) {
+        resolve({ error: err.message, status: null, stdout: '', stderr: '' });
+        return;
+      }
+
+      const cleanupTimers = () => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        if (killTimer) {
+          clearTimeout(killTimer);
+          killTimer = null;
+        }
+      };
+
+      timer = setTimeout(() => {
+        timedOut = true;
+        try {
+          child.kill();
+        } catch {
+          // ignore
+        }
+        killTimer = setTimeout(() => {
+          try {
+            child.kill('SIGKILL');
+          } catch {
+            // ignore
+          }
+        }, 1000);
+      }, effectiveTimeoutMs);
+
+      child.stdout.on('data', (chunk) => {
+        stdoutChunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk);
+      });
+      child.stderr.on('data', (chunk) => {
+        stderrChunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk);
+      });
+
+      child.on('error', (err) => {
+        if (settled) return;
+        settled = true;
+        cleanupTimers();
+        resolve({ error: err.message, status: null, stdout: '', stderr: '' });
+      });
+
+      child.on('close', (code) => {
+        if (settled) return;
+        settled = true;
+        cleanupTimers();
+        const stdout = Buffer.concat(stdoutChunks).toString('utf8');
+        const stderr = Buffer.concat(stderrChunks).toString('utf8');
+        if (timedOut) {
+          resolve({ error: `ETIMEDOUT (${effectiveTimeoutMs}ms)`, status: code, stdout, stderr });
+        } else {
+          resolve({ error: null, status: code, stdout, stderr });
+        }
+      });
+
+      child.stdin.on('error', () => {});
+      try {
+        child.stdin.end(JSON.stringify(payload));
+      } catch {
+        // ignore
+      }
     });
+
     if (run.error) {
-      lastErr = run.error.message;
+      lastErr = run.error;
       continue;
     }
     const out = String(run.stdout || '').trim();
@@ -533,7 +695,7 @@ export async function runUiCheck({
     if (!/^https?:\/\/\S+$/i.test(cleanUrl)) {
       throw new Error(`--url 必须为 http:// 或 https:// 地址（收到："${cleanUrl}"）`);
     }
-    const res = invokePythonPlaywrightAudit(
+    const res = await invokePythonPlaywrightAudit(
       {
         targets: [{ label: cleanUrl, url: cleanUrl }],
         viewports: parsedViewports,
@@ -549,6 +711,7 @@ export async function runUiCheck({
 
   let localFiles = [];
   let serveRoot = baseDir;
+  const specRoot = path.dirname(getPrototypesDir(baseDir));
 
   if (entry && String(entry).trim()) {
     const absEntry = path.resolve(baseDir, String(entry).trim());
@@ -558,16 +721,22 @@ export async function runUiCheck({
     const stat = fs.statSync(absEntry);
     if (stat.isFile()) {
       localFiles = [absEntry];
-      serveRoot = isStrictSubpath(baseDir, absEntry) ? baseDir : path.dirname(absEntry);
+      const inSpecDir = isStrictSubpath(specRoot, absEntry);
+      serveRoot = inSpecDir && isStrictSubpath(baseDir, absEntry) ? baseDir : path.dirname(absEntry);
     } else if (stat.isDirectory()) {
       const indexCandidate = path.join(absEntry, 'index.html');
-      const isProtoDir = absEntry.replace(/\\/g, '/').includes('/.spec/prototypes');
-      if (!isProtoDir && fs.existsSync(indexCandidate) && fs.statSync(indexCandidate).isFile()) {
-        localFiles = [indexCandidate];
-      } else {
+      const inSpecDir = isStrictSubpath(specRoot, absEntry);
+      if (inSpecDir) {
         localFiles = collectHtmlFiles(absEntry, 2);
+        serveRoot = isStrictSubpath(baseDir, absEntry) ? baseDir : absEntry;
+      } else {
+        if (fs.existsSync(indexCandidate) && fs.statSync(indexCandidate).isFile()) {
+          localFiles = [indexCandidate];
+        } else {
+          localFiles = collectHtmlFiles(absEntry, 2);
+        }
+        serveRoot = absEntry;
       }
-      serveRoot = isStrictSubpath(baseDir, absEntry) ? baseDir : absEntry;
     }
   } else {
     const protoDir = getPrototypesDir(baseDir);
@@ -579,6 +748,7 @@ export async function runUiCheck({
         const cand = path.join(baseDir, fallbackRel);
         if (fs.existsSync(cand) && fs.statSync(cand).isFile()) {
           localFiles = [cand];
+          serveRoot = path.dirname(cand);
           break;
         }
       }
@@ -609,7 +779,7 @@ export async function runUiCheck({
       };
     });
 
-    const res = invokePythonPlaywrightAudit(
+    const res = await invokePythonPlaywrightAudit(
       {
         targets,
         viewports: parsedViewports,

@@ -133,7 +133,17 @@ const REPEATABLE_CSV_FLAGS = new Set([
   'target',
 ]);
 
-const STRICT_IDENT_FLAGS = new Set(['target', 'topic']);
+const SHORT_VALUE_FLAGS = {
+  '-m': 'message',
+  '-o': 'out',
+  '-f': 'file',
+};
+const SHORT_BOOLEAN_FLAGS = new Set(['-h', '-v']);
+
+function isFlagToken(tok) {
+  if (typeof tok !== 'string') return false;
+  return tok.startsWith('--') || SHORT_BOOLEAN_FLAGS.has(tok) || tok in SHORT_VALUE_FLAGS;
+}
 
 function assignFlag(flags, key, value) {
   if (
@@ -152,6 +162,7 @@ function assignFlag(flags, key, value) {
 function parseArgs(argv) {
   const positionals = [];
   const flags = {};
+  const errors = [];
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
     if (token.startsWith('--')) {
@@ -164,21 +175,19 @@ function parseArgs(argv) {
         const key = token.slice(2);
         if (BOOLEAN_FLAGS.has(key)) {
           flags[key] = true;
-        } else if (
-          argv[i + 1] !== undefined &&
-          !(STRICT_IDENT_FLAGS.has(key) && argv[i + 1].startsWith('--'))
-        ) {
+        } else if (argv[i + 1] !== undefined && !isFlagToken(argv[i + 1])) {
           assignFlag(flags, key, argv[++i]);
         } else {
-          flags[key] = true;
+          errors.push(`参数 --${key} 缺少参数值`);
         }
       }
-    } else if (token === '-m') {
-      flags.message = argv[++i] || '';
-    } else if (token === '-o') {
-      flags.out = argv[++i] || '';
-    } else if (token === '-f') {
-      flags.file = argv[++i] || '';
+    } else if (token in SHORT_VALUE_FLAGS) {
+      const flagKey = SHORT_VALUE_FLAGS[token];
+      if (argv[i + 1] !== undefined && !isFlagToken(argv[i + 1])) {
+        assignFlag(flags, flagKey, argv[++i]);
+      } else {
+        errors.push(`参数 ${token} 缺少参数值`);
+      }
     } else if (token === '-h') {
       flags.help = true;
     } else if (token === '-v') {
@@ -187,7 +196,7 @@ function parseArgs(argv) {
       positionals.push(token);
     }
   }
-  return { positionals, flags };
+  return { positionals, flags, errors };
 }
 
 function splitCsv(val) {
@@ -208,8 +217,17 @@ function splitNonGoals(val) {
     .filter(Boolean);
 }
 
+function requireNonEmptyDir(flags) {
+  if (flags.dir === undefined) return '';
+  const dirStr = String(flags.dir).trim();
+  if (!dirStr) throw new Error('参数 --dir 不能为空');
+  return path.resolve(dirStr);
+}
+
 function resolveRoot(flags) {
-  if (flags.dir) return path.resolve(String(flags.dir));
+  if (flags.dir !== undefined) {
+    return requireNonEmptyDir(flags);
+  }
   const found = findRepoRoot(process.cwd());
   if (!found) {
     throw new Error('当前目录及上级目录未初始化 .spec/state.db，请先运行：spec init');
@@ -343,22 +361,32 @@ function printStatusText(st) {
 }
 
 export async function runCli(argv) {
-  const { positionals, flags } = parseArgs(argv);
-
-  if (flags.version) {
-    console.log(VERSION);
-    return 0;
-  }
-  if (flags.help || positionals.length === 0) {
-    console.log(HELP_TEXT);
-    return 0;
-  }
-
-  const [cmd, sub, ...rest] = positionals;
-
+  let flags = { json: Array.isArray(argv) && argv.includes('--json') };
   try {
+    const parsed = parseArgs(argv);
+    const { positionals, errors } = parsed;
+    flags = parsed.flags;
+
+    if (flags.version) {
+      console.log(VERSION);
+      return 0;
+    }
+    if (flags.help) {
+      console.log(HELP_TEXT);
+      return 0;
+    }
+    if (errors.length > 0) {
+      throw new Error(errors[0]);
+    }
+    if (positionals.length === 0) {
+      console.log(HELP_TEXT);
+      return 0;
+    }
+
+    const [cmd, sub, ...rest] = positionals;
+
     if (cmd === 'init') {
-      const root = flags.dir ? path.resolve(String(flags.dir)) : process.cwd();
+      const root = flags.dir !== undefined ? requireNonEmptyDir(flags) : process.cwd();
       const dbPath = initDatabase(root);
       const snapPath = writeSnapshot(root);
       recordActiveRepo(root);
@@ -434,9 +462,10 @@ export async function runCli(argv) {
         if (flags.target === true) {
           throw new Error('参数 --target 缺少目标框架名称（可选：pi | claude | agents）');
         }
-        const root = flags.dir
-          ? path.resolve(String(flags.dir))
-          : findRepoRoot(process.cwd()) || process.cwd();
+        const root =
+          flags.dir !== undefined
+            ? requireNonEmptyDir(flags)
+            : findRepoRoot(process.cwd()) || process.cwd();
         const rawTargets = [];
         if (flags.pi) rawTargets.push('pi');
         if (flags.claude) rawTargets.push('claude');
@@ -486,16 +515,23 @@ export async function runCli(argv) {
     }
 
     if (cmd === 'ui-check' || cmd === 'uicheck') {
-      const root = flags.dir
-        ? path.resolve(String(flags.dir))
-        : findRepoRoot(process.cwd()) || process.cwd();
-      const targetUrl = flags.url && flags.url !== true ? String(flags.url) : '';
-      const targetEntry =
-        flags.entry && flags.entry !== true ? String(flags.entry) : sub || '';
+      const root =
+        flags.dir !== undefined
+          ? requireNonEmptyDir(flags)
+          : findRepoRoot(process.cwd()) || process.cwd();
+      if (flags.url !== undefined && !String(flags.url).trim()) {
+        throw new Error('参数 --url 不能为空');
+      }
+      if (flags.entry !== undefined && !String(flags.entry).trim()) {
+        throw new Error('参数 --entry 不能为空');
+      }
+      if (flags.viewports !== undefined && !String(flags.viewports).trim()) {
+        throw new Error('参数 --viewports 不能为空');
+      }
+      const targetUrl = flags.url !== undefined ? String(flags.url).trim() : '';
+      const targetEntry = flags.entry !== undefined ? String(flags.entry).trim() : sub || '';
       const vpSpec =
-        flags.viewports && flags.viewports !== true
-          ? String(flags.viewports)
-          : DEFAULT_UI_VIEWPORTS;
+        flags.viewports !== undefined ? String(flags.viewports).trim() : DEFAULT_UI_VIEWPORTS;
 
       const res = await runUiCheck({
         repoRoot: root,
@@ -525,8 +561,8 @@ export async function runCli(argv) {
         throw new Error('用法: spec import <pack.spec-pack.json> [--prefix <前缀>] [--keep-answers]');
       }
       let root = '';
-      if (flags.dir) {
-        root = path.resolve(String(flags.dir));
+      if (flags.dir !== undefined) {
+        root = requireNonEmptyDir(flags);
         if (!hasSpecProject(root)) {
           initDatabase(root);
           if (!flags['no-git']) ensureGitRepo(root);
@@ -560,8 +596,8 @@ export async function runCli(argv) {
 
     if (cmd === 'apply') {
       let root = '';
-      if (flags.dir && flags.init) {
-        root = path.resolve(String(flags.dir));
+      if (flags.dir !== undefined && flags.init) {
+        root = requireNonEmptyDir(flags);
         if (!hasSpecProject(root)) {
           initDatabase(root);
           if (!flags['no-git']) ensureGitRepo(root);
@@ -571,8 +607,10 @@ export async function runCli(argv) {
       }
       recordActiveRepo(root);
 
-      const fileSpec =
-        flags.file !== undefined && flags.file !== true ? String(flags.file) : sub || '-';
+      if (flags.file !== undefined && !String(flags.file).trim()) {
+        throw new Error('参数 -f/--file 不能为空');
+      }
+      const fileSpec = flags.file !== undefined ? String(flags.file) : sub || '-';
       let rawJson = '';
       if (fileSpec === '-') {
         rawJson = await readStdinUtf8();
@@ -939,7 +977,10 @@ export async function runCli(argv) {
       const posMods = positionalArg && !looksLikePath ? splitCsv(positionalArg) || [] : [];
       const modIds = Array.from(new Set([...flagMods, ...posMods]));
 
-      let outFile = flags.out
+      if (flags.out !== undefined && !String(flags.out).trim()) {
+        throw new Error('参数 -o/--out 不能为空');
+      }
+      let outFile = flags.out !== undefined
         ? String(flags.out)
         : looksLikePath
           ? String(positionalArg)
@@ -1007,7 +1048,10 @@ export async function runCli(argv) {
     }
 
     if (cmd === 'commit') {
-      const msg = flags.message || sub || '';
+      if (flags.message !== undefined && !String(flags.message).trim()) {
+        throw new Error('参数 -m/--message 不能为空');
+      }
+      const msg = flags.message ?? sub ?? '';
       const res = commitWave(root, {
         message: msg,
         allowWarnings: Boolean(flags['allow-warnings']),
@@ -1026,7 +1070,7 @@ export async function runCli(argv) {
     }
 
     if (cmd === 'db') {
-      if (flags.table === true) {
+      if (flags.table === true || (flags.table !== undefined && !String(flags.table).trim())) {
         throw new Error('参数 --table 缺少数据表名称');
       }
       const info = inspectDatabaseTables(root);
@@ -1060,7 +1104,17 @@ export async function runCli(argv) {
     }
 
     if (cmd === 'ui') {
-      const port = flags.port ? Number(flags.port) : 4310;
+      let port = 4310;
+      if (flags.port !== undefined) {
+        const rawPort = String(flags.port).trim();
+        if (!/^\d+$/.test(rawPort)) {
+          throw new Error(`无效端口号 --port "${flags.port}"（应为 0–65535 整数）`);
+        }
+        port = Number(rawPort);
+        if (!Number.isInteger(port) || port < 0 || port > 65535) {
+          throw new Error(`无效端口号 --port "${flags.port}"（应为 0–65535 整数）`);
+        }
+      }
       const srv = await startUiServer(root, port);
       console.log(`spec 1.0 三视图工作台已启动: http://127.0.0.1:${srv.port}`);
       console.log('按 Ctrl+C 退出。');
