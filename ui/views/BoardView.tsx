@@ -14,6 +14,7 @@ import {
   EyeOff,
   FileCode2,
   GitCommitHorizontal,
+  GitFork,
   Layers,
   LayoutGrid,
   List,
@@ -40,13 +41,16 @@ import type {
   FeatureItem,
   FeaturePlan,
   ModuleItem,
+  ModuleSubtreeAnalysis,
   ProjectState,
   QuestionItem,
   ScreenItem,
   ViewProps,
 } from '../types';
 import {
+  analyzeModuleSubtree,
   type BadgeVariant,
+  formatModuleCohesionTooltip,
   FORM_META,
   getFeatureScreenIds,
   getModuleColor,
@@ -687,6 +691,7 @@ export function BoardView({
   selectedFeatureId,
   onSelectFeature,
   onJumpToScreen,
+  onForkModule,
 }: ViewProps) {
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerWidth : 1280
@@ -854,6 +859,14 @@ export function BoardView({
     }
     return base;
   }, [project.modules, project.features, screens, selectedModuleFilter]);
+
+  const subtreeByGroup = useMemo(() => {
+    const m = new Map<string, ModuleSubtreeAnalysis>();
+    for (const grp of capabilityGroups) {
+      m.set(grp.id, analyzeModuleSubtree(project, grp.id));
+    }
+    return m;
+  }, [project, capabilityGroups]);
 
   const toggleSwimlaneCollapse = (modId: string) => {
     setCollapsedSwimlanes((prev) => ({ ...prev, [modId]: !prev[modId] }));
@@ -1218,17 +1231,22 @@ export function BoardView({
                       ).length
                     : 0;
                   const isCollapsed = Boolean(collapsedSwimlanes[mod.id]);
+                  const subAnalysis = subtreeByGroup.get(mod.id);
+                  const showSubtreeFork =
+                    mod.kind === 'module' ||
+                    mod.feature_ids.length > 0 ||
+                    (subAnalysis?.featureCount ?? 0) > 0;
 
                   return (
                     <section
                       aria-label={`泳道 ${mod.id} ${mod.title}`}
-                      className="flex flex-col"
+                      className="grid grid-cols-[minmax(0,1fr)_auto] items-stretch"
                       data-swimlane={mod.id}
                       key={mod.id}
                     >
                       <button
                         aria-expanded={!isCollapsed}
-                        className="flex w-full cursor-pointer items-center justify-between gap-2 bg-muted/25 px-3 py-2 text-left text-xs transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        className="flex min-w-0 cursor-pointer items-center justify-between gap-2 bg-muted/25 py-2 pr-2 pl-3 text-left text-xs transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                         onClick={() => toggleSwimlaneCollapse(mod.id)}
                         type="button"
                       >
@@ -1262,22 +1280,54 @@ export function BoardView({
                           )}
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          {hiddenGreenCount > 0 && (
-                            <span className="font-mono text-[11px] text-muted-foreground">
-                              +{hiddenGreenCount} 已落地已隐藏
-                            </span>
-                          )}
-                          <Badge className="font-mono" size="sm" variant="success">
-                            {mod.green_count}/{mod.active_count} 绿
-                          </Badge>
-                        </div>
+                        {hiddenGreenCount > 0 && (
+                          <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                            +{hiddenGreenCount} 已落地已隐藏
+                          </span>
+                        )}
                       </button>
+
+                      <div className="flex shrink-0 items-center gap-1.5 bg-muted/25 py-1.5 pr-3 pl-1 text-xs">
+                        {showSubtreeFork && subAnalysis && (
+                          <>
+                            <Badge
+                              data-cohesion-badge={mod.id}
+                              size="sm"
+                              title={formatModuleCohesionTooltip(subAnalysis)}
+                              variant={subAnalysis.isSelfContained ? 'success' : 'warning'}
+                            >
+                              {subAnalysis.isSelfContained
+                                ? '独立可复用'
+                                : `外联 ${subAnalysis.externalDepIds.length}`}
+                            </Badge>
+                            {onForkModule && (
+                              <Button
+                                aria-label={`Fork 导出模块 ${mod.id}`}
+                                className="h-6 gap-1 rounded-md px-2 font-normal text-xs"
+                                data-fork-trigger={mod.id}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onForkModule(mod.id);
+                                }}
+                                size="xs"
+                                title={`Fork 导出模块 ${mod.id} (${mod.title}) 子树包`}
+                                variant="outline"
+                              >
+                                <GitFork className="size-3" />
+                                Fork
+                              </Button>
+                            )}
+                          </>
+                        )}
+                        <Badge className="font-mono" size="sm" variant="success">
+                          {mod.green_count}/{mod.active_count} 绿
+                        </Badge>
+                      </div>
 
                       {!isCollapsed && (
                         <div
                           className={cn(
-                            'grid gap-2 bg-background/50 p-2.5',
+                            'col-span-2 grid gap-2 border-t bg-background/50 p-2.5',
                             showGreen ? 'grid-cols-5' : 'grid-cols-4'
                           )}
                         >
@@ -1340,6 +1390,11 @@ export function BoardView({
                   mod.active_count > 0
                     ? Math.round((mod.green_count / mod.active_count) * 100)
                     : 0;
+                const subAnalysis = subtreeByGroup.get(mod.id);
+                const showSubtreeFork =
+                  mod.kind === 'module' ||
+                  mod.feature_ids.length > 0 ||
+                  (subAnalysis?.featureCount ?? 0) > 0;
 
                 return (
                   <section
@@ -1348,8 +1403,8 @@ export function BoardView({
                     key={mod.id}
                   >
                     <div className="flex flex-col gap-1.5 border-b bg-card p-2.5">
-                      <div className="flex min-w-0 items-center justify-between gap-1.5">
-                        <div className="flex min-w-0 items-center gap-1.5">
+                      <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
+                        <div className="flex min-w-[100px] flex-1 items-center gap-1.5">
                           <span
                             aria-hidden="true"
                             className="size-2.5 shrink-0 rounded-full"
@@ -1367,9 +1422,44 @@ export function BoardView({
                             {mod.title}
                           </span>
                         </div>
-                        <Badge className="shrink-0 font-mono" size="sm" variant="success">
-                          {mod.green_count}/{mod.active_count}
-                        </Badge>
+                        <div className="flex shrink-0 flex-wrap items-center gap-1">
+                          {showSubtreeFork && subAnalysis && (
+                            <>
+                              <Badge
+                                data-cohesion-badge={mod.id}
+                                size="sm"
+                                title={formatModuleCohesionTooltip(subAnalysis)}
+                                variant={
+                                  subAnalysis.isSelfContained ? 'success' : 'warning'
+                                }
+                              >
+                                {subAnalysis.isSelfContained
+                                  ? '独立可复用'
+                                  : `外联 ${subAnalysis.externalDepIds.length}`}
+                              </Badge>
+                              {onForkModule && (
+                                <Button
+                                  aria-label={`Fork 导出模块 ${mod.id}`}
+                                  className="h-5.5 gap-1 rounded-md px-1.5 font-normal text-[11.5px] sm:h-5"
+                                  data-fork-trigger={mod.id}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onForkModule(mod.id);
+                                  }}
+                                  size="xs"
+                                  title={`Fork 导出模块 ${mod.id} (${mod.title}) 子树包`}
+                                  variant="outline"
+                                >
+                                  <GitFork className="size-3" />
+                                  Fork
+                                </Button>
+                              )}
+                            </>
+                          )}
+                          <Badge className="shrink-0 font-mono" size="sm" variant="success">
+                            {mod.green_count}/{mod.active_count}
+                          </Badge>
+                        </div>
                       </div>
 
                       {mod.responsibility && (

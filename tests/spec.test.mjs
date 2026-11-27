@@ -31,7 +31,7 @@ import {
   upsertScreen,
   verifyFeatures,
 } from '../src/engine.mjs';
-import { readPrototypePayload, startUiServer } from '../src/server.mjs';
+import { buildExportPackPayload, readPrototypePayload, startUiServer } from '../src/server.mjs';
 import {
   dedupeRepoPaths,
   isEphemeralTempPath,
@@ -2668,5 +2668,225 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
         }),
       /源码文件路径清单/
     );
+  });
+
+  it('serves in-memory spec-pack/1.0 payloads via buildExportPackPayload and GET /api/export-pack with external dep pruning and 400/404 guards', async () => {
+    const dir = makeTempDir('spec-export-pack-api-');
+    initDatabase(dir);
+    setCharter(dir, {
+      goal: '工作台一键子树 Fork 打包接口测试',
+      form: 'web',
+      non_goals: ['不落地临时本地导出文件'],
+    });
+
+    // Module M_AUTH: self-contained (0 external deps)
+    upsertModule(dir, {
+      id: 'M_AUTH',
+      title: '会话鉴权模块',
+      responsibility: '本地令牌签发与校验',
+    });
+    upsertFeature(dir, {
+      id: 'F_LOGIN',
+      parent_id: 'M_AUTH',
+      title: '通行密钥登录',
+      rule: '校验本地签名后签发短期会话',
+      verify_cmd: 'node -e "process.exit(0)"',
+    });
+    upsertFeature(dir, {
+      id: 'F_REFRESH',
+      parent_id: 'M_AUTH',
+      title: '令牌续期',
+      rule: '到期前自动静默刷新',
+      deps: ['F_LOGIN'],
+      verify_cmd: 'node -e "process.exit(0)"',
+    });
+
+    // Module M_BILLING: cross-module dependency on F_LOGIN (M_AUTH) + orthogonal screen + flow + question
+    upsertModule(dir, {
+      id: 'M_BILLING',
+      title: '计费结算模块',
+      responsibility: '账单生成与扣款回执',
+    });
+    upsertFeature(dir, {
+      id: 'F_CHARGE',
+      parent_id: 'M_BILLING',
+      title: '发起扣款结算',
+      rule: '鉴权通过后幂等扣款',
+      deps: ['F_LOGIN'],
+      verify_cmd: 'node -e "process.exit(0)"',
+    });
+    upsertScreen(dir, {
+      id: 'S_CHECKOUT',
+      title: '收银结算台',
+      responsibility: '展示账单明细并触发扣款',
+      layout: '左账单摘要 + 右支付确认区',
+      features: ['F_CHARGE'],
+    });
+    upsertFlow(dir, {
+      id: 'FL_PAY',
+      scene: '收银结算',
+      from_state: 'pending_pay',
+      to_state: 'paid',
+      trigger_event: '确认扣款',
+      features: ['F_CHARGE'],
+      is_terminal: true,
+    });
+    addQuestion(dir, {
+      id: 'Q_BILL',
+      ask: '账单币种精度？(A) 分整数 (B) 四位小数',
+      blocks: ['M_BILLING'],
+    });
+
+    // 1. Pure function: self-contained module M_AUTH (no files created on disk)
+    const beforeFiles = fs.readdirSync(dir);
+    const authPayload = buildExportPackPayload(dir, { moduleId: 'M_AUTH' });
+    assert.deepEqual(fs.readdirSync(dir), beforeFiles);
+    assert.equal(authPayload.repo_root, dir);
+    assert.equal(authPayload.target_id, 'M_AUTH');
+    assert.equal(authPayload.suggested_filename, 'm-auth.spec-pack.json');
+    assert.equal(authPayload.cli_export_cmd, 'spec export --module M_AUTH -o m-auth.spec-pack.json');
+    assert.deepEqual(authPayload.dropped_external_deps, []);
+    assert.deepEqual(authPayload.summary, {
+      scope: 'subtree',
+      modules: 1,
+      screens: 0,
+      features: 2,
+      flows: 0,
+      questions: 0,
+    });
+    assert.equal(authPayload.pack.pack_format, 'spec-pack/1.0');
+    assert.equal(authPayload.pack.scope, 'subtree');
+    assert.equal(authPayload.pack.charter, null);
+    assert.deepEqual(
+      authPayload.pack.features.map((f) => ({ id: f.id, deps: f.deps })),
+      [
+        { id: 'F_LOGIN', deps: [] },
+        { id: 'F_REFRESH', deps: ['F_LOGIN'] },
+      ]
+    );
+
+    // 2. Pure function: cross-module subtree M_BILLING prunes external dep F_LOGIN & round-trips into importSpecPack
+    const billingPayload = buildExportPackPayload(dir, { moduleId: 'M_BILLING' });
+    assert.equal(billingPayload.target_id, 'M_BILLING');
+    assert.equal(billingPayload.suggested_filename, 'm-billing.spec-pack.json');
+    assert.equal(
+      billingPayload.cli_export_cmd,
+      'spec export --module M_BILLING -o m-billing.spec-pack.json'
+    );
+    assert.deepEqual(billingPayload.dropped_external_deps, [
+      { feature_id: 'F_CHARGE', dropped_dep_id: 'F_LOGIN' },
+    ]);
+    assert.deepEqual(billingPayload.summary, {
+      scope: 'subtree',
+      modules: 1,
+      screens: 1,
+      features: 1,
+      flows: 1,
+      questions: 1,
+    });
+    assert.deepEqual(billingPayload.pack.features[0].deps, []);
+
+    const forkDest = makeTempDir('spec-export-pack-dest-');
+    initDatabase(forkDest);
+    const impRes = importSpecPack(forkDest, billingPayload.pack, { prefix: 'BILL_' });
+    assert.equal(impRes.imported, true);
+    assert.deepEqual(impRes.imported_modules, ['BILL_M_BILLING']);
+    assert.deepEqual(impRes.imported_screens, ['BILL_S_CHECKOUT']);
+    assert.deepEqual(impRes.imported_features, ['BILL_F_CHARGE']);
+
+    // 3. Pure function: screen-scoped export & full-project export + error status codes
+    const screenPayload = buildExportPackPayload(dir, { screenId: 'S_CHECKOUT' });
+    assert.equal(screenPayload.target_id, 'S_CHECKOUT');
+    assert.equal(screenPayload.suggested_filename, 's-checkout.spec-pack.json');
+    assert.equal(
+      screenPayload.cli_export_cmd,
+      'spec export --screen S_CHECKOUT -o s-checkout.spec-pack.json'
+    );
+    assert.deepEqual(
+      screenPayload.pack.features.map((f) => f.id),
+      ['F_LOGIN', 'F_CHARGE']
+    );
+
+    const fullPayload = buildExportPackPayload(dir);
+    assert.equal(fullPayload.target_id, '');
+    assert.equal(fullPayload.suggested_filename, 'full.spec-pack.json');
+    assert.equal(fullPayload.cli_export_cmd, 'spec export -o full.spec-pack.json');
+    assert.equal(fullPayload.pack.pack_format, 'spec-pack/1.0');
+    assert.equal(fullPayload.pack.scope, 'full');
+    assert.equal(fullPayload.pack.charter?.goal, '工作台一键子树 Fork 打包接口测试');
+
+    assert.throws(
+      () => buildExportPackPayload('', { moduleId: 'M_AUTH' }),
+      (err) => err.statusCode === 400
+    );
+    assert.throws(
+      () => buildExportPackPayload(dir, { moduleId: 'M_MISSING' }),
+      (err) => err.statusCode === 404 && /不存在/.test(err.message)
+    );
+    assert.throws(
+      () => buildExportPackPayload(dir, { screenId: 'S_MISSING' }),
+      (err) => err.statusCode === 404 && /不存在/.test(err.message)
+    );
+
+    // 4. HTTP GET /api/export-pack route + ?repo= override + 400/404 error responses
+    const uiSrv = await startUiServer(dir, 0);
+    try {
+      const m1Res = await fetch(`http://127.0.0.1:${uiSrv.port}/api/export-pack?module=M_AUTH`);
+      assert.equal(m1Res.status, 200);
+      const m1Json = await m1Res.json();
+      assert.equal(m1Json.pack.pack_format, 'spec-pack/1.0');
+      assert.equal(m1Json.suggested_filename, 'm-auth.spec-pack.json');
+      assert.deepEqual(m1Json.dropped_external_deps, []);
+
+      const m2Res = await fetch(`http://127.0.0.1:${uiSrv.port}/api/export-pack?module=M_BILLING`);
+      assert.equal(m2Res.status, 200);
+      const m2Json = await m2Res.json();
+      assert.equal(m2Json.pack.pack_format, 'spec-pack/1.0');
+      assert.deepEqual(m2Json.dropped_external_deps, [
+        { feature_id: 'F_CHARGE', dropped_dep_id: 'F_LOGIN' },
+      ]);
+
+      const fullHttpRes = await fetch(`http://127.0.0.1:${uiSrv.port}/api/export-pack`);
+      assert.equal(fullHttpRes.status, 200);
+      const fullHttpJson = await fullHttpRes.json();
+      assert.equal(fullHttpJson.suggested_filename, 'full.spec-pack.json');
+      assert.equal(fullHttpJson.pack.scope, 'full');
+
+      const repoOverrideRes = await fetch(
+        `http://127.0.0.1:${uiSrv.port}/api/export-pack?module=BILL_M_BILLING&repo=${encodeURIComponent(forkDest)}`
+      );
+      assert.equal(repoOverrideRes.status, 200);
+      const repoOverrideJson = await repoOverrideRes.json();
+      assert.equal(repoOverrideJson.repo_root, forkDest);
+      assert.equal(repoOverrideJson.target_id, 'BILL_M_BILLING');
+
+      const missingModRes = await fetch(
+        `http://127.0.0.1:${uiSrv.port}/api/export-pack?module=NO_SUCH_MOD`
+      );
+      assert.ok([400, 404].includes(missingModRes.status));
+      const missingModJson = await missingModRes.json();
+      assert.match(missingModJson.error, /不存在/);
+
+      const missingScrRes = await fetch(
+        `http://127.0.0.1:${uiSrv.port}/api/export-pack?screen=NO_SUCH_SCREEN`
+      );
+      assert.ok([400, 404].includes(missingScrRes.status));
+      const missingScrJson = await missingScrRes.json();
+      assert.match(missingScrJson.error, /不存在/);
+    } finally {
+      await uiSrv.close();
+    }
+
+    // 5. Sidecar main.mjs syntax & route registration parity check
+    const sidecarMainPath = path.join(PLUGIN_ROOT, 'sidecars', 'spec_board', 'main.mjs');
+    if (fs.existsSync(sidecarMainPath)) {
+      const syntaxCheck = spawnSync(process.execPath, ['--check', sidecarMainPath], {
+        encoding: 'utf8',
+      });
+      assert.equal(syntaxCheck.status, 0, syntaxCheck.stderr);
+      const sidecarSrc = fs.readFileSync(sidecarMainPath, 'utf8');
+      assert.match(sidecarSrc, /buildExportPackPayload/);
+      assert.match(sidecarSrc, /['"]\/api\/export-pack['"]/);
+    }
   });
 });

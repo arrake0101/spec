@@ -34,6 +34,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import { SubtreeForkDialog } from './components/SubtreeForkDialog';
 import type { FocusScreenRequest, ProjectState, StateApiEnvelope } from './types';
 import { sidecarFetch } from './utils';
 import { VIEW_REGISTRY } from './viewRegistry';
@@ -85,6 +86,7 @@ export function App() {
 
   const [activeViewId, setActiveViewId] = useState<string>('board');
   const [selectedFeatureId, setSelectedFeatureId] = useState<string | null>(null);
+  const [forkModuleId, setForkModuleId] = useState<string | null>(null);
   const [focusScreenRequest, setFocusScreenRequest] = useState<FocusScreenRequest | null>(null);
   const focusScreenSeqRef = useRef<number>(0);
   const [waveFilter, setWaveFilter] = useState<string>('all');
@@ -193,6 +195,7 @@ export function App() {
           setProject((prev) => {
             if (prev && prev.repo_root !== data.repo_root) {
               setSelectedFeatureId(null);
+              setForkModuleId(null);
               setFocusScreenRequest(null);
               setWaveFilter('all');
             }
@@ -400,7 +403,7 @@ export function App() {
             </Tooltip>
 
             <span className="shrink-0 font-semibold text-foreground text-sm tracking-tight">
-              Spec 1.0 工作台
+              Spec 1.1 工作台
             </span>
 
             {repoOptions.length > 1 ? (
@@ -627,6 +630,7 @@ export function App() {
           <main className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
             <ActiveViewComponent
               focusScreenRequest={focusScreenRequest}
+              onForkModule={setForkModuleId}
               onJumpToBoard={() => {
                 setFocusScreenRequest(null);
                 setActiveViewId('board');
@@ -642,6 +646,16 @@ export function App() {
             />
           </main>
         </div>
+
+        <SubtreeForkDialog
+          moduleId={forkModuleId}
+          onOpenChange={(open) => {
+            if (!open) setForkModuleId(null);
+          }}
+          project={project}
+          selectedRepo={selectedRepo}
+          workspaceUri={hostWorkspaceUri}
+        />
       </div>
     </TooltipProvider>
   );

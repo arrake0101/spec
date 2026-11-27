@@ -26,6 +26,7 @@ import {
   Compass,
   Eye,
   GitBranch,
+  GitFork,
   ListTree,
   Monitor,
   Network,
@@ -46,13 +47,16 @@ import type {
   FeatureItem,
   FeaturePlan,
   ModuleItem,
+  ModuleSubtreeAnalysis,
   QuestionItem,
   ScreenItem,
   ViewProps,
 } from '../types';
 import {
+  analyzeModuleSubtree,
   collectAncestors,
   collectDescendants,
+  formatModuleCohesionTooltip,
   FORM_META,
   getFeatureScreenIds,
   getModuleColor,
@@ -101,6 +105,7 @@ interface MindCharterNodeData extends Record<string, unknown> {
 interface MindModuleNodeData extends Record<string, unknown> {
   mod: ModuleItem;
   visibleChildCount: number;
+  subtreeAnalysis?: ModuleSubtreeAnalysis;
   direction: 'LR' | 'TB';
   isHighlightedBranch: boolean;
   isDimmed: boolean;
@@ -277,10 +282,18 @@ function MindmapCharterNode({ data }: NodeProps<Node<MindCharterNodeData>>) {
 }
 
 function MindmapModuleNode({ data }: NodeProps<Node<MindModuleNodeData>>) {
-  const { mod, direction, isHighlightedBranch, isDimmed, onJumpToScreen } = data;
+  const {
+    mod,
+    subtreeAnalysis,
+    direction,
+    isHighlightedBranch,
+    isDimmed,
+    onJumpToScreen,
+  } = data;
   const isScreen = mod.kind === 'screen';
   const modColor = getModuleColor(mod.id);
   const allActiveGreen = mod.active_count > 0 && mod.green_count === mod.active_count;
+  const showCohesion = mod.kind === 'module' || mod.feature_ids.length > 0;
 
   return (
     <div
@@ -347,10 +360,27 @@ function MindmapModuleNode({ data }: NodeProps<Node<MindModuleNodeData>>) {
 
       <div className="truncate font-semibold text-xs">{mod.title}</div>
 
-      <div className="truncate text-[10.5px] text-muted-foreground">
-        {isScreen && mod.layout
-          ? `分栏：${mod.layout}`
-          : mod.responsibility || `${mod.feature_ids.length} 项原子功能`}
+      <div className="flex items-center justify-between gap-1.5 text-[10.5px] text-muted-foreground">
+        <span className="min-w-0 flex-1 truncate">
+          {isScreen && mod.layout
+            ? `分栏：${mod.layout}`
+            : mod.responsibility || `${mod.feature_ids.length} 项原子功能`}
+        </span>
+        {showCohesion && subtreeAnalysis && (
+          <span
+            className={cn(
+              'shrink-0 rounded px-1.5 py-0.5 font-normal text-[10px] leading-none',
+              subtreeAnalysis.isSelfContained
+                ? 'bg-success/10 text-success-foreground dark:bg-success/18'
+                : 'bg-warning/12 text-warning-foreground dark:bg-warning/20'
+            )}
+            title={formatModuleCohesionTooltip(subtreeAnalysis)}
+          >
+            {subtreeAnalysis.isSelfContained
+              ? '独立子树'
+              : `外联 ${subtreeAnalysis.externalDepIds.length}`}
+          </span>
+        )}
       </div>
 
       <Handle
@@ -970,6 +1000,7 @@ export function BlueprintView({
   selectedFeatureId,
   onSelectFeature,
   onJumpToScreen,
+  onForkModule,
   theme = 'light',
 }: ViewProps) {
   const [planFilter, setPlanFilter] = useState<'all' | FeaturePlan>('all');
@@ -1030,6 +1061,14 @@ export function BlueprintView({
     }
     return m;
   }, [filteredFeatures]);
+
+  const subtreeByMod = useMemo(() => {
+    const m = new Map<string, ModuleSubtreeAnalysis>();
+    for (const mod of project.modules) {
+      m.set(mod.id, analyzeModuleSubtree(project, mod.id));
+    }
+    return m;
+  }, [project]);
 
   const visibleModules = useMemo(() => {
     return project.modules.filter((m) => {
@@ -1214,6 +1253,7 @@ export function BlueprintView({
         data: {
           mod,
           visibleChildCount: children.length,
+          subtreeAnalysis: subtreeByMod.get(mod.id),
           direction,
           isHighlightedBranch,
           isDimmed: isModDimmed,
@@ -1335,6 +1375,7 @@ export function BlueprintView({
     direction,
     visibleModules,
     featuresByMod,
+    subtreeByMod,
     selectedFeatureId,
     charter,
     project.summary,
@@ -1794,6 +1835,11 @@ export function BlueprintView({
                     selectedFeatureId &&
                       childrenFeatures.some((f) => f.id === selectedFeatureId)
                   );
+                  const subAnalysis = subtreeByMod.get(mod.id);
+                  const showSubtreeFork =
+                    mod.kind === 'module' ||
+                    mod.feature_ids.length > 0 ||
+                    childrenFeatures.length > 0;
 
                   return (
                     <div className="relative min-w-0 pl-6 pt-2" key={mod.id}>
@@ -1901,11 +1947,45 @@ export function BlueprintView({
                             )}
                           </div>
 
-                          <div className="flex shrink-0 items-center gap-1.5">
+                          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                             {!isModOpen && (
                               <span className="font-mono text-[11px] text-muted-foreground">
                                 {childrenFeatures.length} 项已折叠
                               </span>
+                            )}
+                            {showSubtreeFork && subAnalysis && (
+                              <>
+                                <Badge
+                                  className="pointer-events-auto relative z-10"
+                                  data-cohesion-badge={mod.id}
+                                  size="sm"
+                                  title={formatModuleCohesionTooltip(subAnalysis)}
+                                  variant={
+                                    subAnalysis.isSelfContained ? 'success' : 'warning'
+                                  }
+                                >
+                                  {subAnalysis.isSelfContained
+                                    ? '独立可复用'
+                                    : `外联 ${subAnalysis.externalDepIds.length}`}
+                                </Badge>
+                                {onForkModule && (
+                                  <Button
+                                    aria-label={`Fork 导出模块 ${mod.id}`}
+                                    className="pointer-events-auto relative z-10 h-6 gap-1 rounded-md px-2 font-normal text-xs"
+                                    data-fork-trigger={mod.id}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onForkModule(mod.id);
+                                    }}
+                                    size="xs"
+                                    title={`Fork 导出模块 ${mod.id} (${mod.title}) 子树包`}
+                                    variant="outline"
+                                  >
+                                    <GitFork className="size-3" />
+                                    Fork
+                                  </Button>
+                                )}
+                              </>
                             )}
                             {isScreen && onJumpToScreen && (
                               <Button

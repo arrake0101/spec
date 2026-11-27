@@ -34,7 +34,7 @@ import {
 import { startUiServer } from './server.mjs';
 import { DEFAULT_UI_VIEWPORTS, runUiCheck } from './ui-check.mjs';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 
 const HELP_TEXT = `spec v${VERSION} — 极简四块产品图谱 · 正交界面多变体预览 · 验证自动去重 · 分波存档与子树 Fork
 

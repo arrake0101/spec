@@ -256,6 +256,97 @@ export interface FocusScreenRequest {
   seq: number;
 }
 
+export interface ExternalDepEdge {
+  featureId: string;
+  depId: string;
+  depModuleId: string;
+}
+
+export interface ModuleSubtreeAnalysis {
+  moduleId: string;
+  featureCount: number;
+  isSelfContained: boolean;
+  externalDeps: ExternalDepEdge[];
+  externalDepIds: string[];
+  externalModuleIds: string[];
+}
+
+export interface SpecPackDroppedDep {
+  feature_id: string;
+  dropped_dep_id: string;
+}
+
+export interface SpecPackData {
+  pack_format: 'spec-pack/1.0';
+  scope: 'subtree' | 'full';
+  charter: {
+    goal: string;
+    form: CharterForm;
+    form_note: string;
+    non_goals: string[];
+  } | null;
+  modules: Array<{
+    id: string;
+    title: string;
+    kind: ModuleKind;
+    responsibility: string;
+    layout: string;
+    prototype: string;
+    figma_url?: string;
+  }>;
+  screens: Array<{
+    id: string;
+    title: string;
+    responsibility: string;
+    layout: string;
+    prototype: string;
+    figma_url: string;
+    features: string[];
+  }>;
+  features: Array<{
+    id: string;
+    parent_id: string;
+    title: string;
+    rule: string;
+    deps: string[];
+    plan: FeaturePlan;
+    verify_cmd: string;
+  }>;
+  flows: Array<{
+    id: string;
+    scene: string;
+    from_state: string;
+    to_state: string;
+    trigger_event: string;
+    features: string[];
+    is_terminal: boolean;
+  }>;
+  questions: Array<{
+    id: string;
+    ask: string;
+    blocks: string[];
+    prior_answer: string;
+  }>;
+}
+
+export interface SubtreeExportPayload {
+  repo_root: string;
+  target_id: string;
+  suggested_filename: string;
+  cli_export_cmd: string;
+  summary: {
+    scope: 'subtree' | 'full';
+    modules: number;
+    screens: number;
+    features: number;
+    flows: number;
+    questions: number;
+  };
+  dropped_external_deps: SpecPackDroppedDep[];
+  pack: SpecPackData;
+  source?: 'api' | 'client-fallback';
+}
+
 export interface ViewProps {
   project: ProjectState;
   visibleFeatures: FeatureItem[];
@@ -264,6 +355,7 @@ export interface ViewProps {
   focusScreenRequest?: FocusScreenRequest | null;
   onJumpToScreen?: (screenId: string) => void;
   onJumpToBoard?: () => void;
+  onForkModule?: (moduleId: string) => void;
   theme?: 'light' | 'dark';
   waveFilter?: string;
   onWaveFilterChange?: (wave: string) => void;

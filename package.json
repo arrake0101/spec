@@ -1,7 +1,7 @@
 {
   "name": "spec-cli",
-  "version": "1.0.0",
-  "description": "spec 1.0 — 极简四块产品图谱 · 看板优先三视图工作台 · 多变体原型等比缩放预览 · 验证去重与分波存档 · 子树 Fork",
+  "version": "1.1.0",
+  "description": "spec 1.1 — 极简四块产品图谱 · 四视图工作台（推进看板 + 依赖拓扑/大纲树 + 界面与流转 + 波次与决策） · 结构化 Markdown 需求原地展开 · 模块子树 Fork",
   "type": "module",
   "bin": {
     "spec": "./bin/spec.mjs"

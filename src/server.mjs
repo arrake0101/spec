@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import {
   computeStatus,
   discoverScreenVariants,
+  exportSpecPack,
   normalizePrototypeRelPath,
 } from './engine.mjs';
 import { getPrototypesDir, getTokensCssPath, inspectDatabaseTables } from './db.mjs';
@@ -654,6 +655,72 @@ export function buildStatePayload({
   };
 }
 
+function toPackSlug(rawId) {
+  const s = String(rawId || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return s || 'subtree';
+}
+
+export function buildExportPackPayload(repoRoot, { moduleId = '', screenId = '' } = {}) {
+  if (!repoRoot || !String(repoRoot).trim()) {
+    const err = new Error('未指定有效的 Spec 项目目录');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const cleanMod = String(moduleId || '').trim();
+  const cleanScr = String(screenId || '').trim();
+  const moduleIds = cleanMod
+    ? cleanMod
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+  const screenIds = cleanScr
+    ? cleanScr
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+
+  let res;
+  try {
+    res = exportSpecPack(repoRoot, {
+      moduleIds,
+      screenIds,
+    });
+  } catch (e) {
+    const err = new Error(e.message);
+    err.statusCode = /不存在|未找到/.test(e.message) ? 404 : e.statusCode || 400;
+    throw err;
+  }
+
+  const targetId = [cleanMod, cleanScr].filter(Boolean).join(',');
+  const slug = targetId ? toPackSlug(targetId) : 'full';
+  const suggestedFilename = `${slug}.spec-pack.json`;
+  const cliExportCmd =
+    cleanMod && cleanScr
+      ? `spec export --module ${cleanMod} --screen ${cleanScr} -o ${suggestedFilename}`
+      : cleanMod
+        ? `spec export --module ${cleanMod} -o ${suggestedFilename}`
+        : cleanScr
+          ? `spec export --screen ${cleanScr} -o ${suggestedFilename}`
+          : `spec export -o ${suggestedFilename}`;
+
+  return {
+    repo_root: repoRoot,
+    target_id: targetId,
+    suggested_filename: suggestedFilename,
+    cli_export_cmd: cliExportCmd,
+    summary: res.summary,
+    dropped_external_deps: res.dropped_external_deps,
+    pack: res.pack,
+  };
+}
+
 function computeSseClientDigest(client, serverRepoRoot, memo = new Map()) {
   const getDigest = (r) => {
     if (!r) return '';
@@ -767,6 +834,30 @@ export function startUiServer(repoRoot, port = 4310) {
         sendJson(res, 200, payload);
       } catch (err) {
         sendJson(res, err.statusCode || 500, { error: err.message });
+      }
+      return;
+    }
+
+    if (pathname === '/api/export-pack') {
+      try {
+        const workspace = parsed.searchParams.get('workspace') || '';
+        const { activeRepo } = resolveTargetRepo({
+          requestedRepo: parsed.searchParams.get('repo') || '',
+          conversationId: parsed.searchParams.get('conversationId') || '',
+          fallbackRoot: workspace || repoRoot || '',
+          extraRoots: repoRoot ? [repoRoot] : [],
+        });
+        const moduleId =
+          parsed.searchParams.get('module') || parsed.searchParams.get('moduleId') || '';
+        const screenId =
+          parsed.searchParams.get('screen') || parsed.searchParams.get('screenId') || '';
+        const payload = buildExportPackPayload(activeRepo || repoRoot, {
+          moduleId,
+          screenId,
+        });
+        sendJson(res, 200, payload);
+      } catch (err) {
+        sendJson(res, err.statusCode || 400, { error: err.message });
       }
       return;
     }

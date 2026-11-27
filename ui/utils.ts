@@ -1,12 +1,17 @@
 import type { BadgeProps } from '@/components/ui/badge';
 import type {
   CharterForm,
+  ExternalDepEdge,
   FeatureItem,
   FeaturePlan,
   FeatureState,
   ModuleItem,
+  ModuleSubtreeAnalysis,
   ProjectState,
   ScreenItem,
+  SpecPackData,
+  SpecPackDroppedDep,
+  SubtreeExportPayload,
 } from './types';
 
 export type BadgeVariant = NonNullable<BadgeProps['variant']>;
@@ -249,4 +254,346 @@ export function getNodeOriginMeta(
 export function sidecarFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const f = window.sidecar?.fetch ? window.sidecar.fetch.bind(window.sidecar) : fetch;
   return f(input, init);
+}
+
+export function analyzeModuleSubtree(
+  project: ProjectState,
+  moduleId: string
+): ModuleSubtreeAnalysis {
+  const featById = new Map(project.features.map((f) => [f.id, f]));
+  const moduleFeatures = project.features.filter((f) => f.parent_id === moduleId);
+  const moduleFeatSet = new Set(moduleFeatures.map((f) => f.id));
+
+  const externalDeps: ExternalDepEdge[] = [];
+  for (const feat of moduleFeatures) {
+    for (const depId of feat.deps) {
+      if (!moduleFeatSet.has(depId)) {
+        const depFeat = featById.get(depId);
+        externalDeps.push({
+          featureId: feat.id,
+          depId,
+          depModuleId: depFeat?.parent_id || '',
+        });
+      }
+    }
+  }
+
+  const externalDepIds = Array.from(new Set(externalDeps.map((d) => d.depId)));
+  const externalModuleIds = Array.from(
+    new Set(externalDeps.map((d) => d.depModuleId).filter(Boolean))
+  );
+
+  return {
+    moduleId,
+    featureCount: moduleFeatures.length,
+    isSelfContained: externalDeps.length === 0,
+    externalDeps,
+    externalDepIds,
+    externalModuleIds,
+  };
+}
+
+export function formatModuleCohesionTooltip(analysis: ModuleSubtreeAnalysis): string {
+  if (analysis.isSelfContained) {
+    return analysis.featureCount > 0
+      ? `该模块下属 ${analysis.featureCount} 项需求无跨模块前置依赖，可独立 Fork 复用`
+      : '该模块零跨模块前置依赖，可独立复用';
+  }
+  const details = analysis.externalDeps
+    .map((d) => `${d.featureId} → ${d.depId}${d.depModuleId ? ` (${d.depModuleId})` : ''}`)
+    .join('；');
+  return `跨模块前置依赖（${analysis.externalDepIds.length} 个外部节点）：${details}（Fork 导出时自动剥离跨模块边）`;
+}
+
+export function toSpecPackSlug(rawId: string): string {
+  const clean = String(rawId || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return clean || 'subtree';
+}
+
+export function formatPrefixedIdPreview(rawPrefix: string, id: string): string {
+  const p = String(rawPrefix || '').trim();
+  if (!p) return id;
+  if (/[-_:]$/.test(p)) return `${p}${id}`;
+  return `${p}_${id}`;
+}
+
+export function buildClientSubtreePack(
+  project: ProjectState,
+  moduleId: string
+): SubtreeExportPayload {
+  const targetId = String(moduleId || '').trim();
+  const isSubtree = Boolean(targetId);
+  const allScreens = resolveProjectScreens(project);
+  const modById = new Map(project.modules.map((m) => [m.id, m]));
+  const scrById = new Map(allScreens.map((s) => [s.id, s]));
+  const featById = new Map(project.features.map((f) => [f.id, f]));
+
+  let selectedMods = project.modules;
+  let selectedFeatures = project.features;
+  let selectedScreens = allScreens;
+
+  if (isSubtree) {
+    const selModSet = new Set<string>();
+    const selScrSet = new Set<string>();
+    const selFeatSet = new Set<string>();
+
+    if (modById.has(targetId)) {
+      selModSet.add(targetId);
+      for (const f of project.features) {
+        if (selModSet.has(f.parent_id)) {
+          selFeatSet.add(f.id);
+        }
+      }
+    } else if (scrById.has(targetId)) {
+      selScrSet.add(targetId);
+      const queue: string[] = [];
+      const scr = scrById.get(targetId);
+      for (const fid of scr?.feature_ids || []) {
+        if (!selFeatSet.has(fid)) {
+          selFeatSet.add(fid);
+          queue.push(fid);
+        }
+      }
+      while (queue.length > 0) {
+        const curId = queue.shift()!;
+        const feat = featById.get(curId);
+        if (!feat) continue;
+        selModSet.add(feat.parent_id);
+        for (const depId of feat.deps) {
+          if (!selFeatSet.has(depId) && featById.has(depId)) {
+            selFeatSet.add(depId);
+            queue.push(depId);
+          }
+        }
+      }
+    }
+
+    selectedMods = project.modules.filter((m) => selModSet.has(m.id));
+    selectedFeatures = project.features.filter((f) => selFeatSet.has(f.id));
+    selectedScreens = allScreens.filter(
+      (s) =>
+        selScrSet.has(s.id) ||
+        selModSet.has(s.id) ||
+        s.feature_ids.some((fid) => selFeatSet.has(fid))
+    );
+  }
+
+  const selectedModSet = new Set(selectedMods.map((m) => m.id));
+  const selectedScreenSet = new Set(selectedScreens.map((s) => s.id));
+  const selectedFeatSet = new Set(selectedFeatures.map((f) => f.id));
+
+  const droppedExternalDeps: SpecPackDroppedDep[] = [];
+  const cleanFeatures = selectedFeatures.map((f) => {
+    const internalDeps: string[] = [];
+    for (const dep of f.deps) {
+      if (selectedFeatSet.has(dep)) {
+        internalDeps.push(dep);
+      } else {
+        droppedExternalDeps.push({ feature_id: f.id, dropped_dep_id: dep });
+      }
+    }
+    return {
+      id: f.id,
+      parent_id: f.parent_id,
+      title: f.title,
+      rule: f.rule,
+      deps: internalDeps,
+      plan: f.plan,
+      verify_cmd: f.verify_cmd,
+    };
+  });
+
+  const cleanModules = selectedMods.map((m) => ({
+    id: m.id,
+    title: m.title,
+    kind: m.kind,
+    responsibility: m.responsibility,
+    layout: m.layout,
+    prototype: m.prototype,
+    ...(m.figma_url ? { figma_url: m.figma_url } : {}),
+  }));
+
+  const cleanScreens = selectedScreens.map((s) => ({
+    id: s.id,
+    title: s.title,
+    responsibility: s.responsibility,
+    layout: s.layout,
+    prototype: s.prototype,
+    figma_url: s.figma_url || '',
+    features: s.feature_ids.filter((fid) => selectedFeatSet.has(fid)),
+  }));
+
+  const cleanFlows = project.flows
+    .filter((fl) => !isSubtree || fl.features.some((fid) => selectedFeatSet.has(fid)))
+    .map((fl) => ({
+      id: fl.id,
+      scene: fl.scene,
+      from_state: fl.from_state,
+      to_state: fl.to_state,
+      trigger_event: fl.trigger_event,
+      features: fl.features.filter((fid) => selectedFeatSet.has(fid)),
+      is_terminal: fl.is_terminal,
+    }));
+
+  const allQuestions = Array.isArray(project.questions)
+    ? project.questions
+    : project.open_questions || [];
+  const isTargetSelected = (b: string) =>
+    selectedModSet.has(b) || selectedScreenSet.has(b) || selectedFeatSet.has(b);
+
+  const cleanQuestions = allQuestions
+    .filter((q) => (!isSubtree ? true : q.blocks.some((b) => isTargetSelected(b))))
+    .map((q) => ({
+      id: q.id,
+      ask: q.ask,
+      blocks: isSubtree ? q.blocks.filter((b) => isTargetSelected(b)) : [...q.blocks],
+      prior_answer: q.answer || '',
+    }));
+
+  const hasCharterContent = Boolean(
+    project.charter.goal || project.charter.form || project.charter.non_goals.length > 0
+  );
+
+  const pack: SpecPackData = {
+    pack_format: 'spec-pack/1.0',
+    scope: isSubtree ? 'subtree' : 'full',
+    charter:
+      !isSubtree && hasCharterContent
+        ? {
+            goal: project.charter.goal,
+            form: project.charter.form,
+            form_note: project.charter.form_note,
+            non_goals: project.charter.non_goals,
+          }
+        : null,
+    modules: cleanModules,
+    screens: cleanScreens,
+    features: cleanFeatures,
+    flows: cleanFlows,
+    questions: cleanQuestions,
+  };
+
+  const slug = isSubtree ? toSpecPackSlug(targetId) : 'full';
+  const suggestedFilename = `${slug}.spec-pack.json`;
+  const cliExportCmd = isSubtree
+    ? `spec export --module ${targetId} -o ${suggestedFilename}`
+    : `spec export -o ${suggestedFilename}`;
+
+  return {
+    repo_root: project.repo_root,
+    target_id: targetId,
+    suggested_filename: suggestedFilename,
+    cli_export_cmd: cliExportCmd,
+    summary: {
+      scope: pack.scope,
+      modules: cleanModules.length,
+      screens: cleanScreens.length,
+      features: cleanFeatures.length,
+      flows: cleanFlows.length,
+      questions: cleanQuestions.length,
+    },
+    dropped_external_deps: droppedExternalDeps,
+    pack,
+    source: 'client-fallback',
+  };
+}
+
+export async function fetchSubtreePack(
+  project: ProjectState,
+  moduleId: string,
+  scope?: { selectedRepo?: string; workspaceUri?: string }
+): Promise<SubtreeExportPayload> {
+  const fallback = buildClientSubtreePack(project, moduleId);
+  const targetId = String(moduleId || '').trim();
+  try {
+    const searchParams = new URLSearchParams(window.location.search);
+    const params = new URLSearchParams();
+    if (targetId) {
+      params.set('module', targetId);
+    }
+    const convId =
+      window.sidecar?.conversationId || searchParams.get('conversationId') || '';
+    if (convId) params.set('conversationId', convId);
+
+    const repoParam =
+      scope?.selectedRepo || project.repo_root || searchParams.get('repo') || '';
+    if (repoParam) params.set('repo', repoParam);
+
+    const wsParam = scope?.workspaceUri || searchParams.get('workspace') || '';
+    if (wsParam) params.set('workspace', wsParam);
+
+    const res = await sidecarFetch(`/api/export-pack?${params.toString()}`, {
+      method: 'GET',
+    });
+    if (!res.ok) {
+      return fallback;
+    }
+    const data = (await res.json()) as Partial<SubtreeExportPayload>;
+    if (!data || data.pack?.pack_format !== 'spec-pack/1.0') {
+      return fallback;
+    }
+    return {
+      repo_root: data.repo_root || fallback.repo_root,
+      target_id: data.target_id ?? fallback.target_id,
+      suggested_filename: data.suggested_filename || fallback.suggested_filename,
+      cli_export_cmd: data.cli_export_cmd || fallback.cli_export_cmd,
+      summary: data.summary || fallback.summary,
+      dropped_external_deps: Array.isArray(data.dropped_external_deps)
+        ? data.dropped_external_deps
+        : fallback.dropped_external_deps,
+      pack: data.pack,
+      source: 'api',
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export async function copyTextSafe(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to hidden <textarea> + execCommand('copy') for sandboxed Sidecar iframes
+    }
+  }
+
+  if (typeof document === 'undefined') return false;
+
+  const prevFocused =
+    document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const container =
+    (document.querySelector('[data-slot="dialog-popup"]') as HTMLElement | null) ||
+    document.body;
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', '');
+  textarea.setAttribute('aria-hidden', 'true');
+  textarea.tabIndex = -1;
+  textarea.style.cssText =
+    'position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;margin:0;opacity:0;pointer-events:none;';
+
+  container.appendChild(textarea);
+  try {
+    textarea.focus({ preventScroll: true });
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
+    return Boolean(document.execCommand('copy'));
+  } catch {
+    return false;
+  } finally {
+    textarea.remove();
+    if (prevFocused && document.contains(prevFocused)) {
+      try {
+        prevFocused.focus({ preventScroll: true });
+      } catch {
+        // ignore focus restore errors
+      }
+    }
+  }
 }
