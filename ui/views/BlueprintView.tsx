@@ -140,8 +140,8 @@ function FeatureDagNode({ data }: NodeProps<Node<FeatDagNodeData>>) {
   } = data;
   const st = STATE_META[feature.state];
   const modColor = getModuleColor(feature.parent_id);
-  const origin = getNodeOriginMeta(feature, gitEnabled);
   const summary = extractFeatureSummary(feature.rule);
+  const featSeq = feature.seq || feature.id;
 
   return (
     <div
@@ -174,29 +174,33 @@ function FeatureDagNode({ data }: NodeProps<Node<FeatDagNodeData>>) {
         type="target"
       />
 
-      <div className="flex items-center justify-between gap-1.5">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="font-mono font-semibold text-xs">{feature.id}</span>
-          <Badge className="max-w-24 truncate" size="sm" variant="secondary">
+      <span className="sr-only">{feature.id}</span>
+
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+          <span
+            className="shrink-0 font-mono font-semibold text-primary text-xs"
+            title={`序号 ${featSeq} · ID: ${feature.id}`}
+          >
+            {featSeq}
+          </span>
+          <span
+            className="inline-flex min-w-0 items-center gap-1 truncate rounded-md bg-secondary px-1.5 py-0.5 text-[11px] text-muted-foreground"
+            title={`${feature.parent_seq ? `${feature.parent_seq}. ` : ''}${feature.parent_title} (${feature.parent_id})`}
+          >
             <span
               className="size-1.5 shrink-0 rounded-full"
               style={{ backgroundColor: modColor }}
             />
-            <span className="truncate">{feature.parent_id}</span>
-          </Badge>
-          {origin && (
-            <span
-              className={cn(
-                'font-mono text-[10.5px]',
-                origin.isNew ? 'font-medium text-info-foreground' : 'text-muted-foreground'
-              )}
-            >
-              {origin.isNew ? '本波' : `#${feature.added_commit_index}`}
-            </span>
-          )}
+            <span className="truncate">{feature.parent_title || feature.parent_id}</span>
+          </span>
         </div>
 
-        <Badge size="sm" variant={isContextAnchor ? 'outline' : st.badgeVariant}>
+        <Badge
+          className="shrink-0"
+          size="sm"
+          variant={isContextAnchor ? 'outline' : st.badgeVariant}
+        >
           {isContextAnchor ? '前置底座' : st.short}
         </Badge>
       </div>
@@ -325,7 +329,10 @@ function MindmapModuleNode({ data }: NodeProps<Node<MindModuleNodeData>>) {
           ) : (
             <Package className="size-3.5 shrink-0 text-muted-foreground" />
           )}
-          <span className="font-mono font-semibold text-xs">{mod.id}</span>
+          <span className="shrink-0 font-mono font-semibold text-primary text-xs">
+            {mod.seq ? `${mod.seq}.` : mod.id}
+          </span>
+          <span className="sr-only">{mod.id}</span>
           {mod.blocking_questions.length > 0 && (
             <Badge size="sm" variant="warning">
               阻塞
@@ -437,10 +444,13 @@ function MindmapFeatureNode({ data }: NodeProps<Node<MindFeatureNodeData>>) {
         type="target"
       />
 
-      <div className="flex items-center justify-between gap-1.5">
+      <div className="flex min-w-0 items-center justify-between gap-1.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className={cn('size-2 shrink-0 rounded-full', st.dotClass)} />
-          <span className="font-mono font-semibold text-xs">{feature.id}</span>
+          <span className="shrink-0 font-mono font-semibold text-primary text-xs">
+            {feature.seq || feature.id}
+          </span>
+          <span className="sr-only">{feature.id}</span>
           {feature.plan !== 'active' && (
             <Badge
               className="font-mono"
@@ -451,7 +461,7 @@ function MindmapFeatureNode({ data }: NodeProps<Node<MindFeatureNodeData>>) {
             </Badge>
           )}
         </div>
-        <Badge size="sm" variant={st.badgeVariant}>
+        <Badge className="shrink-0" size="sm" variant={st.badgeVariant}>
           {st.short}
         </Badge>
       </div>
@@ -466,8 +476,10 @@ function MindmapFeatureNode({ data }: NodeProps<Node<MindFeatureNodeData>>) {
       </div>
 
       <div className="flex items-center justify-between font-mono text-[10.5px] text-muted-foreground">
-        <span>
-          {feature.deps.length > 0 ? `← ${feature.deps.join(', ')}` : '独立起点'}
+        <span className="truncate">
+          {feature.deps.length > 0
+            ? `← ${(feature.dep_seqs || feature.deps).join(', ')}`
+            : '独立起点'}
         </span>
         {origin && (
           <span className={cn(origin.isNew && 'font-semibold text-info-foreground')}>
@@ -549,16 +561,22 @@ function DockedFeatureInspector({
   openQuestionsMap,
   screenIds,
   onJumpToScreen,
+  onOpenFeatureDetail,
+  onJumpToDocFeature,
   onClose,
 }: {
   feature: FeatureItem;
   openQuestionsMap: ReadonlyMap<string, QuestionItem>;
   screenIds: string[];
   onJumpToScreen?: (screenId: string) => void;
+  onOpenFeatureDetail?: (featureId: string) => void;
+  onJumpToDocFeature?: (featureId: string) => void;
   onClose: () => void;
 }) {
   const st = STATE_META[feature.state];
   const planMeta = PLAN_META[feature.plan];
+  const featSeq = feature.seq || feature.id;
+  const depLabels = feature.dep_seqs || feature.deps;
   const blockingQuestions = useMemo(
     () =>
       feature.blocking_questions.map((qid) => ({
@@ -585,8 +603,11 @@ function DockedFeatureInspector({
     >
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="font-mono font-semibold text-foreground text-sm">
-            {feature.id}
+          <span
+            className="font-mono font-semibold text-primary text-sm"
+            title={`ID: ${feature.id}`}
+          >
+            {featSeq}
           </span>
           <Badge size="sm" variant="secondary">
             <span
@@ -595,7 +616,7 @@ function DockedFeatureInspector({
                 backgroundColor: getModuleColor(feature.parent_id),
               }}
             />
-            {feature.parent_id}
+            {feature.parent_title || feature.parent_id}
           </Badge>
           <Badge size="sm" variant={st.badgeVariant}>
             {st.short}
@@ -608,9 +629,28 @@ function DockedFeatureInspector({
           <span className="min-w-0 break-words font-normal text-foreground text-sm">
             {feature.title}
           </span>
+          <span className="font-mono text-[11px] text-muted-foreground">({feature.id})</span>
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          {onOpenFeatureDetail && (
+            <Button
+              onClick={() => onOpenFeatureDetail(feature.id)}
+              size="xs"
+              variant="default"
+            >
+              详细规格
+            </Button>
+          )}
+          {onJumpToDocFeature && (
+            <Button
+              onClick={() => onJumpToDocFeature(feature.id)}
+              size="xs"
+              variant="outline"
+            >
+              定位文档
+            </Button>
+          )}
           {onJumpToScreen &&
             screenIds.map((sid) => (
               <Button
@@ -660,7 +700,7 @@ function DockedFeatureInspector({
           <span>
             前置依赖:{' '}
             <span className="text-foreground">
-              {feature.deps.length > 0 ? feature.deps.join(', ') : '无'}
+              {depLabels.length > 0 ? depLabels.join(', ') : '无'}
             </span>
           </span>
           <span>
@@ -802,8 +842,11 @@ function OutlineFeatureLeaf({
               className={cn('size-2 shrink-0 rounded-full', st.dotClass)}
               title={st.label}
             />
-            <span className="shrink-0 font-mono font-semibold text-foreground">
-              {feat.id}
+            <span
+              className="shrink-0 font-mono font-semibold text-primary"
+              title={`ID: ${feat.id}`}
+            >
+              {feat.seq || feat.id}
             </span>
             <span
               className={cn(
@@ -999,6 +1042,8 @@ export function BlueprintView({
   visibleFeatures,
   selectedFeatureId,
   onSelectFeature,
+  onOpenFeatureDetail,
+  onJumpToDocFeature,
   onJumpToScreen,
   onForkModule,
   theme = 'light',
@@ -1916,7 +1961,12 @@ export function BlueprintView({
                               ) : (
                                 <Package className="size-3" />
                               )}
-                              <span className="font-mono font-semibold">{mod.id}</span>
+                              <span
+                                className="font-mono font-semibold"
+                                title={`ID: ${mod.id}`}
+                              >
+                                {mod.seq ? `${mod.seq}.` : mod.id}
+                              </span>
                             </Badge>
                             <span className="truncate font-semibold text-foreground text-xs sm:text-[13px]">
                               {mod.title}
@@ -2189,7 +2239,9 @@ export function BlueprintView({
             <DockedFeatureInspector
               feature={selectedDagFeature}
               onClose={() => onSelectFeature(null)}
+              onJumpToDocFeature={onJumpToDocFeature}
               onJumpToScreen={onJumpToScreen}
+              onOpenFeatureDetail={onOpenFeatureDetail}
               openQuestionsMap={openQuestionsMap}
               screenIds={selectedFeatureScreens}
             />
@@ -2271,7 +2323,9 @@ export function BlueprintView({
                 <DockedFeatureInspector
                   feature={selectedDagFeature}
                   onClose={() => onSelectFeature(null)}
+                  onJumpToDocFeature={onJumpToDocFeature}
                   onJumpToScreen={onJumpToScreen}
+                  onOpenFeatureDetail={onOpenFeatureDetail}
                   openQuestionsMap={openQuestionsMap}
                   screenIds={selectedFeatureScreens}
                 />

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
+  getPrdMarkdownPath,
   getPrototypesDir,
   getSnapshotPath,
   getTableColumns,
@@ -559,6 +560,9 @@ export function writeSnapshot(repoRoot) {
         .all();
       const qRows = db.prepare('SELECT * FROM questions ORDER BY created_at ASC, id ASC').all();
       const fRows = db.prepare('SELECT * FROM flows ORDER BY created_at ASC, id ASC').all();
+      const cRows = hasTable(db, 'review_comments')
+        ? db.prepare('SELECT * FROM review_comments ORDER BY created_at ASC, id ASC').all()
+        : [];
 
       const depsByFeat = new Map();
       for (const d of depRows) {
@@ -654,6 +658,16 @@ export function writeSnapshot(repoRoot) {
           created_at: q.created_at,
           resolved_at: q.resolved_at,
         })),
+        review_comments: cRows.map((c) => ({
+          id: c.id,
+          target_id: c.target_id || '',
+          section_ref: c.section_ref || '',
+          selection: c.selection || '',
+          comment: c.comment,
+          status: c.status,
+          created_at: c.created_at,
+          resolved_at: c.resolved_at,
+        })),
       };
     },
     { readonly: true }
@@ -663,6 +677,13 @@ export function writeSnapshot(repoRoot) {
   if (!snapshot) return snapPath;
   fs.mkdirSync(path.dirname(snapPath), { recursive: true });
   fs.writeFileSync(snapPath, JSON.stringify(snapshot, null, 2) + '\n', 'utf8');
+  try {
+    const prdPath = getPrdMarkdownPath(repoRoot);
+    const prdMarkdown = compilePrdMarkdown(computeStatus(repoRoot, { includeGit: false }));
+    fs.writeFileSync(prdPath, prdMarkdown, 'utf8');
+  } catch {
+    // Non-fatal if PRD reverse compilation is skipped on incomplete partial state
+  }
   return snapPath;
 }
 
@@ -835,8 +856,8 @@ function upsertModuleInTx(repoRoot, db, input = {}, { deferFeatureLinks = false 
   const prototype = inferredKind === 'screen' ? rawProto : '';
 
   assertCleanPrdText(`模块 ${id} --title`, title, { maxChars: 160 });
-  assertCleanPrdText(`模块 ${id} --resp`, responsibility, { maxChars: 360 });
-  if (layout) assertCleanPrdText(`界面 ${id} --layout`, layout, { maxChars: 360 });
+  assertCleanPrdText(`模块 ${id} --resp`, responsibility, { maxChars: 2400 });
+  if (layout) assertCleanPrdText(`界面 ${id} --layout`, layout, { maxChars: 600 });
 
   const ts = nowIso();
   if (existing) {
@@ -1243,9 +1264,9 @@ function upsertFeatureInTx(db, input = {}) {
     maxCharsHint: '请浓缩为简短明确的功能标题',
   });
   assertCleanPrdText(ruleFieldLabel, rule, {
-    maxChars: 1600,
+    maxChars: 8000,
     maxCharsHint:
-      '请精炼为结构化 Markdown 小文档（首行一句话摘要 + 设计思路 + 验收规则），勿堆砌冗长实现细节',
+      '请组织为清晰的结构化 Markdown 规格说明（首行一句话摘要 + 业务场景与交互流程 + 核心设计机制 + 确定性验收规则与异常边界），勿堆砌底层表结构或源码路径清单',
   });
 
   const plan =
@@ -2210,6 +2231,9 @@ function loadNormalizedGraphFromDb(db) {
     const qRows = db.prepare('SELECT * FROM questions ORDER BY created_at ASC, id ASC').all();
     const vRows = db.prepare('SELECT * FROM verifications').all();
     const fRows = db.prepare('SELECT * FROM flows ORDER BY created_at ASC, id ASC').all();
+    const cRows = hasTable(db, 'review_comments')
+      ? db.prepare('SELECT * FROM review_comments ORDER BY created_at ASC, id ASC').all()
+      : [];
 
     return {
       isLegacy: false,
@@ -2222,6 +2246,7 @@ function loadNormalizedGraphFromDb(db) {
       qRows,
       vRows,
       fRows,
+      cRows,
     };
   }
 
@@ -2320,6 +2345,7 @@ function loadNormalizedGraphFromDb(db) {
     qRows,
     vRows,
     fRows,
+    cRows: [],
   };
 }
 
@@ -2338,6 +2364,7 @@ export function computeStatus(repoRoot, { focus = false, includeGit = true } = {
         qRows,
         vRows,
         fRows,
+        cRows = [],
       } = loadNormalizedGraphFromDb(db);
 
       const charterNonGoals = charterRow ? JSON.parse(charterRow.non_goals_json || '[]') : [];
@@ -2711,9 +2738,45 @@ export function computeStatus(repoRoot, { focus = false, includeGit = true } = {
 
       const allModules = Array.from(modMap.values());
       const allScreens = Array.from(screenMap.values());
+
+      // Deterministic human-readable hierarchical outline numbering (`1` -> `1.1`, `S1`..`Sn`)
+      allModules.forEach((m, idx) => {
+        m.seq = String(idx + 1);
+      });
+      allScreens.forEach((s, idx) => {
+        s.seq = `S${idx + 1}`;
+      });
+
+      const modSeqById = new Map(allModules.map((m) => [m.id, m.seq]));
+      const childCounterByMod = new Map();
+      for (const f of allFeatures) {
+        const parentSeq = modSeqById.get(f.parent_id) || '0';
+        const nextChildIdx = (childCounterByMod.get(f.parent_id) || 0) + 1;
+        childCounterByMod.set(f.parent_id, nextChildIdx);
+        f.parent_seq = parentSeq;
+        f.seq = `${parentSeq}.${nextChildIdx}`;
+      }
+      const featSeqById = new Map(allFeatures.map((f) => [f.id, f.seq]));
+      for (const f of allFeatures) {
+        f.dep_seqs = f.deps.map((d) => featSeqById.get(d) || d);
+        f.waiting_on_seqs = f.waiting_on.map((d) => featSeqById.get(d) || d);
+      }
+
       const rtmTriplets = allScreens.map(
         (s) => `Screen ${s.id} (${s.title}) surfaces [${s.feature_ids.join(', ')}]`
       );
+
+      const reviewComments = (cRows || []).map((c) => ({
+        id: c.id,
+        target_id: c.target_id || '',
+        section_ref: c.section_ref || '',
+        selection: c.selection || '',
+        comment: c.comment,
+        status: c.status,
+        created_at: c.created_at,
+        resolved_at: c.resolved_at,
+      }));
+      const openComments = reviewComments.filter((c) => c.status === 'open');
 
       // Focus set: active non-green + 1-hop upstream anchors
       const activeWorkIds = new Set(
@@ -2746,6 +2809,7 @@ export function computeStatus(repoRoot, { focus = false, includeGit = true } = {
         cut: 0,
         module_count: allModules.filter((m) => m.kind === 'module').length,
         screen_count: allScreens.length,
+        open_comment_count: openComments.length,
       };
       for (const f of allFeatures) {
         counts[f.state] = (counts[f.state] || 0) + 1;
@@ -2844,6 +2908,8 @@ export function computeStatus(repoRoot, { focus = false, includeGit = true } = {
         next_ready: nextReady,
         open_questions: openQuestions,
         questions: correlated.questions,
+        open_comments: openComments,
+        review_comments: reviewComments,
         modules: allModules,
         screens: allScreens,
         rtm_triplets: rtmTriplets,
@@ -3739,6 +3805,350 @@ export function importSpecPack(
     })
   );
 
+  writeSnapshot(repoRoot);
+  return res;
+}
+
+const PRD_STATE_LABELS = {
+  green: '已落地',
+  question: '待拍板',
+  waiting: '等前置',
+  ready: '就绪',
+  building: '进行中',
+  stale: '需重验',
+  failed: '验证失败',
+  later: '后续波次',
+  cut: '已裁减',
+};
+
+export function compilePrdMarkdown(repoRootOrStatus) {
+  const st =
+    typeof repoRootOrStatus === 'string'
+      ? computeStatus(repoRootOrStatus, { includeGit: false })
+      : repoRootOrStatus;
+
+  const repoName = st?.repo_root
+    ? path.basename(String(st.repo_root).replace(/[\\/]+$/, ''))
+    : '项目';
+  const docTitle = st?.charter?.goal || `${repoName} 产品需求与规格文档`;
+  const featSeqById = new Map((st?.features || []).map((f) => [f.id, f.seq || f.id]));
+  const lines = [];
+
+  lines.push(`# ${docTitle}`);
+  lines.push('');
+  const metaParts = [];
+  if (st?.charter?.form) {
+    metaParts.push(
+      `形态：\`${st.charter.form}\`${st.charter.form_note ? `（${st.charter.form_note}）` : ''}`
+    );
+  }
+  if (st?.summary) {
+    metaParts.push(`本波必做进度：\`${st.summary.green}/${st.summary.active_total}\` 已落地`);
+  }
+  metaParts.push('状态真源：`.spec/state.db`');
+  lines.push(`> ${metaParts.join(' ｜ ')}`);
+  lines.push('');
+
+  lines.push('## 总纲 · 技术底座与不做边界');
+  lines.push('');
+  if (st?.charter?.goal) {
+    lines.push(`- **核心目标**：${st.charter.goal}`);
+  }
+  if (st?.charter?.form_note) {
+    lines.push(`- **技术底座与约束**：${st.charter.form_note}`);
+  }
+  if (Array.isArray(st?.charter?.non_goals) && st.charter.non_goals.length > 0) {
+    lines.push('- **明确不做边界（Non-Goals）**：');
+    for (const ng of st.charter.non_goals) {
+      lines.push(`  - ${ng}`);
+    }
+  }
+  lines.push('');
+
+  const screens = Array.isArray(st?.screens) ? st.screens : [];
+  if (screens.length > 0) {
+    lines.push(`## 界面 · 界面空间契约（S1–S${screens.length}）`);
+    lines.push('');
+    for (let i = 0; i < screens.length; i++) {
+      const s = screens[i];
+      const seq = s.seq || `S${i + 1}`;
+      const coveredSeqs = (s.feature_ids || []).map((fid) => featSeqById.get(fid) || fid);
+      lines.push(`### ${seq} ${s.title} \`[${s.id}]\``);
+      if (s.responsibility) lines.push(`- **界面职责**：${s.responsibility}`);
+      if (s.layout) lines.push(`- **空间布局**：${s.layout}`);
+      if (s.prototype) lines.push(`- **参考原型**：\`${s.prototype}\``);
+      if (s.figma_url) lines.push(`- **Figma 稿件**：${s.figma_url}`);
+      if (coveredSeqs.length > 0) {
+        lines.push(`- **承载需求**：${coveredSeqs.join('、')}`);
+      }
+      lines.push('');
+    }
+  }
+
+  const modules = Array.isArray(st?.modules) ? st.modules : [];
+  const features = Array.isArray(st?.features) ? st.features : [];
+  const featsByMod = new Map();
+  for (const f of features) {
+    if (!featsByMod.has(f.parent_id)) featsByMod.set(f.parent_id, []);
+    featsByMod.get(f.parent_id).push(f);
+  }
+
+  lines.push('## 功能模块与详细规格');
+  lines.push('');
+  if (modules.length === 0) {
+    lines.push('（尚未录入模块与功能规格）');
+    lines.push('');
+  } else {
+    for (let i = 0; i < modules.length; i++) {
+      const m = modules[i];
+      const mSeq = m.seq || String(i + 1);
+      lines.push(`### ${mSeq}. ${m.title} \`[${m.id}]\``);
+      if (m.responsibility) {
+        lines.push('');
+        lines.push(m.responsibility);
+      }
+      lines.push('');
+
+      const children = featsByMod.get(m.id) || [];
+      if (children.length === 0) {
+        lines.push('_（本章暂无下属需求条目）_');
+        lines.push('');
+        continue;
+      }
+
+      for (let j = 0; j < children.length; j++) {
+        const f = children[j];
+        const fSeq = f.seq || `${mSeq}.${j + 1}`;
+        const stateLabel = PRD_STATE_LABELS[f.state] || f.state;
+        const depSeqs =
+          Array.isArray(f.dep_seqs) && f.dep_seqs.length > 0
+            ? f.dep_seqs
+            : (f.deps || []).map((d) => featSeqById.get(d) || d);
+        lines.push(`#### ${fSeq} ${f.title}`);
+        const itemMeta = [
+          `状态：${stateLabel}`,
+          `波次计划：\`${f.plan}\``,
+          `前置依赖：${depSeqs.length > 0 ? depSeqs.join('、') : '无'}`,
+        ];
+        if (f.verify_cmd) itemMeta.push(`验收命令：\`${f.verify_cmd}\``);
+        itemMeta.push(`ID：\`${f.id}\``);
+        lines.push(`> ${itemMeta.join(' ｜ ')}`);
+        lines.push('');
+        if (String(f.rule || '').trim()) {
+          lines.push(String(f.rule).trim());
+        } else {
+          lines.push('_（待补充详细规格说明）_');
+        }
+        lines.push('');
+      }
+    }
+  }
+
+  const flows = Array.isArray(st?.flows) ? st.flows : [];
+  if (flows.length > 0) {
+    lines.push('## 业务状态流转闭环');
+    lines.push('');
+    for (const fl of flows) {
+      const flSeqs = (fl.features || []).map((fid) => featSeqById.get(fid) || fid);
+      const whenStr = fl.trigger_event ? `（触发：${fl.trigger_event}）` : '';
+      const termStr = fl.is_terminal ? ' `[终态]`' : '';
+      const featStr = flSeqs.length > 0 ? ` — 关联需求：${flSeqs.join('、')}` : '';
+      lines.push(
+        `- **[${fl.scene}]** \`${fl.from_state}\` → \`${fl.to_state}\`${termStr}${whenStr}${featStr}`
+      );
+    }
+    lines.push('');
+  }
+
+  const questions = Array.isArray(st?.questions) ? st.questions : [];
+  if (questions.length > 0) {
+    lines.push('## 拍板决策记录');
+    lines.push('');
+    for (const q of questions) {
+      if (q.status === 'resolved') {
+        lines.push(`- **[已拍板 · ${q.id}]** ${q.ask} → **结论**：${q.answer || '已确认'}`);
+      } else {
+        lines.push(`- **[待拍板 · ${q.id}]** ${q.ask}（阻塞：${(q.blocks || []).join(', ') || '全局'}）`);
+      }
+    }
+    lines.push('');
+  }
+
+  const openComments = Array.isArray(st?.open_comments) ? st.open_comments : [];
+  if (openComments.length > 0) {
+    lines.push('## 待处理审阅批注');
+    lines.push('');
+    for (const c of openComments) {
+      const refLabel = c.section_ref || c.target_id || '全局文档';
+      const quoteStr = c.selection ? `（引用：「${c.selection}」）` : '';
+      lines.push(`- **[${c.id} · ${refLabel}]**${quoteStr}：${c.comment}`);
+    }
+    lines.push('');
+  }
+
+  return lines.join('\n').trimEnd() + '\n';
+}
+
+export function exportPrdDocument(repoRoot, { outPath = '' } = {}) {
+  const st = computeStatus(repoRoot, { includeGit: false });
+  const markdown = compilePrdMarkdown(st);
+  const defaultPrdPath = getPrdMarkdownPath(repoRoot);
+  let writtenPath = null;
+  if (outPath) {
+    writtenPath = path.resolve(outPath);
+    fs.mkdirSync(path.dirname(writtenPath), { recursive: true });
+    fs.writeFileSync(writtenPath, markdown, 'utf8');
+  } else if (fs.existsSync(path.dirname(defaultPrdPath))) {
+    try {
+      fs.writeFileSync(defaultPrdPath, markdown, 'utf8');
+      writtenPath = defaultPrdPath;
+    } catch {
+      // ignore if read-only filesystem
+    }
+  }
+  return {
+    repo_root: repoRoot,
+    prd_path: writtenPath || defaultPrdPath,
+    char_count: markdown.length,
+    module_count: st.modules.length,
+    feature_count: st.features.length,
+    open_comment_count: (st.open_comments || []).length,
+    markdown,
+  };
+}
+
+function nextReviewCommentId(db) {
+  const rows = hasTable(db, 'review_comments')
+    ? db.prepare('SELECT id FROM review_comments').all()
+    : [];
+  const used = new Set(rows.map((r) => r.id));
+  let idx = rows.length + 1;
+  while (used.has(`C${idx}`)) idx += 1;
+  return `C${idx}`;
+}
+
+export function addReviewComment(
+  repoRoot,
+  { id = '', target_id = '', section_ref = '', selection = '', comment = '' } = {}
+) {
+  const cleanComment = String(comment || '').trim();
+  if (!cleanComment) {
+    throw new Error('批注内容不能为空');
+  }
+  if (cleanComment.length > 2000) {
+    throw new Error(`批注内容过长（${cleanComment.length} 字符，上限 2000）`);
+  }
+  const cleanTarget = String(target_id || '').trim().slice(0, 120);
+  const cleanSection = String(section_ref || '').trim().slice(0, 200);
+  const cleanSelection = String(selection || '').trim().slice(0, 1200);
+
+  const created = withDb(repoRoot, (db) =>
+    withTx(db, () => {
+      const cid = String(id || '').trim() || nextReviewCommentId(db);
+      const ts = nowIso();
+      db.prepare(
+        `INSERT INTO review_comments (id, target_id, section_ref, selection, comment, status, created_at, resolved_at)
+         VALUES (?, ?, ?, ?, ?, 'open', ?, NULL)
+         ON CONFLICT(id) DO UPDATE SET
+           target_id = excluded.target_id,
+           section_ref = excluded.section_ref,
+           selection = excluded.selection,
+           comment = excluded.comment,
+           status = 'open',
+           resolved_at = NULL`
+      ).run(cid, cleanTarget, cleanSection, cleanSelection, cleanComment, ts);
+      return {
+        id: cid,
+        target_id: cleanTarget,
+        section_ref: cleanSection,
+        selection: cleanSelection,
+        comment: cleanComment,
+        status: 'open',
+        created_at: ts,
+        resolved_at: null,
+      };
+    })
+  );
+
+  writeSnapshot(repoRoot);
+  return created;
+}
+
+export function listReviewComments(repoRoot, { includeResolved = false } = {}) {
+  return withDb(
+    repoRoot,
+    (db) => {
+      if (!hasTable(db, 'review_comments')) return [];
+      const rows = db
+        .prepare('SELECT * FROM review_comments ORDER BY created_at ASC, id ASC')
+        .all();
+      const mapped = rows.map((c) => ({
+        id: c.id,
+        target_id: c.target_id || '',
+        section_ref: c.section_ref || '',
+        selection: c.selection || '',
+        comment: c.comment,
+        status: c.status,
+        created_at: c.created_at,
+        resolved_at: c.resolved_at,
+      }));
+      return includeResolved ? mapped : mapped.filter((c) => c.status === 'open');
+    },
+    { readonly: true }
+  );
+}
+
+export function resolveReviewComment(repoRoot, idOrAll = 'all') {
+  const target = String(idOrAll || '').trim();
+  if (!target) throw new Error('请指定要标记已处理的批注 ID（或传入 all）');
+
+  const res = withDb(repoRoot, (db) =>
+    withTx(db, () => {
+      const ts = nowIso();
+      if (target === 'all' || target === '*') {
+        const info = db
+          .prepare("UPDATE review_comments SET status = 'resolved', resolved_at = ? WHERE status = 'open'")
+          .run(ts);
+        return { resolved_all: true, count: Number(info.changes || 0), resolved_at: ts };
+      }
+      const existing = db.prepare('SELECT id FROM review_comments WHERE id = ?').get(target);
+      if (!existing) throw new Error(`批注 ${target} 不存在`);
+      db.prepare("UPDATE review_comments SET status = 'resolved', resolved_at = ? WHERE id = ?").run(
+        ts,
+        target
+      );
+      return { id: target, status: 'resolved', resolved_at: ts };
+    })
+  );
+
+  writeSnapshot(repoRoot);
+  return res;
+}
+
+export function removeReviewComment(repoRoot, id) {
+  const cleanId = String(id || '').trim();
+  if (!cleanId) throw new Error('请指定要删除的批注 ID');
+  const res = withDb(repoRoot, (db) =>
+    withTx(db, () => {
+      const existing = db.prepare('SELECT id FROM review_comments WHERE id = ?').get(cleanId);
+      if (!existing) throw new Error(`批注 ${cleanId} 不存在`);
+      db.prepare('DELETE FROM review_comments WHERE id = ?').run(cleanId);
+      return { removed: cleanId };
+    })
+  );
+  writeSnapshot(repoRoot);
+  return res;
+}
+
+export function clearReviewComments(repoRoot, { onlyResolved = false } = {}) {
+  const res = withDb(repoRoot, (db) =>
+    withTx(db, () => {
+      const info = onlyResolved
+        ? db.prepare("DELETE FROM review_comments WHERE status = 'resolved'").run()
+        : db.prepare('DELETE FROM review_comments').run();
+      return { cleared: true, only_resolved: onlyResolved, removed_count: Number(info.changes || 0) };
+    })
+  );
   writeSnapshot(repoRoot);
   return res;
 }

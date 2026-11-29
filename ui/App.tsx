@@ -5,6 +5,7 @@ import {
   FolderGit2,
   GitCommitHorizontal,
   Lock,
+  MessageSquareText,
   Moon,
   Sun,
   Workflow,
@@ -34,8 +35,19 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import { FeatureDetailDialog } from './components/FeatureDetailDialog';
+import {
+  type ActiveSelectionDraft,
+  SelectionCommentPopover,
+} from './components/SelectionCommentPopover';
 import { SubtreeForkDialog } from './components/SubtreeForkDialog';
-import type { FocusScreenRequest, ProjectState, StateApiEnvelope } from './types';
+import { PrdDocView } from './views/PrdDocView';
+import type {
+  FocusDocFeatureRequest,
+  FocusScreenRequest,
+  ProjectState,
+  StateApiEnvelope,
+} from './types';
 import { sidecarFetch } from './utils';
 import { VIEW_REGISTRY } from './viewRegistry';
 
@@ -84,11 +96,21 @@ export function App() {
     return p.get('repo') || '';
   });
 
-  const [activeViewId, setActiveViewId] = useState<string>('board');
+  const [activeViewId, setActiveViewId] = useState<string>(() => {
+    const v = new URLSearchParams(window.location.search).get('view') || '';
+    return v && VIEW_REGISTRY.some((item) => item.id === v) ? v : 'board';
+  });
   const [selectedFeatureId, setSelectedFeatureId] = useState<string | null>(null);
+  const [detailModalFeatureId, setDetailModalFeatureId] = useState<string | null>(null);
   const [forkModuleId, setForkModuleId] = useState<string | null>(null);
   const [focusScreenRequest, setFocusScreenRequest] = useState<FocusScreenRequest | null>(null);
   const focusScreenSeqRef = useRef<number>(0);
+  const [focusDocFeatureRequest, setFocusDocFeatureRequest] =
+    useState<FocusDocFeatureRequest | null>(null);
+  const focusDocSeqRef = useRef<number>(0);
+  const [selectionCommentDraft, setSelectionCommentDraft] =
+    useState<ActiveSelectionDraft | null>(null);
+  const [refreshNonce, setRefreshNonce] = useState<number>(0);
   const [waveFilter, setWaveFilter] = useState<string>('all');
   const [liveConnected, setLiveConnected] = useState<boolean>(true);
   const [manualTheme, setManualTheme] = useState<'light' | 'dark' | null>(null);
@@ -227,10 +249,20 @@ export function App() {
       window.clearInterval(timer);
       es?.close();
     };
-  }, [selectedRepo, hostWorkspaceUri]);
+  }, [selectedRepo, hostWorkspaceUri, refreshNonce]);
 
   const handleSelectFeature = (id: string | null) => {
     setSelectedFeatureId(id);
+  };
+
+  const handleJumpToDocFeature = (featureId: string) => {
+    if (!featureId) return;
+    focusDocSeqRef.current += 1;
+    setFocusDocFeatureRequest({
+      featureId,
+      seq: focusDocSeqRef.current,
+    });
+    setActiveViewId('doc');
   };
 
   const handleJumpToScreen = (screenId: string) => {
@@ -403,7 +435,7 @@ export function App() {
             </Tooltip>
 
             <span className="shrink-0 font-semibold text-foreground text-sm tracking-tight">
-              Spec 1.1 工作台
+              Spec 1.2 工作台
             </span>
 
             {repoOptions.length > 1 ? (
@@ -505,6 +537,17 @@ export function App() {
               <Badge size="sm" variant="secondary">
                 后续 {s.later}
               </Badge>
+            )}
+            {(project.open_comments?.length ?? 0) > 0 && (
+              <Button
+                onClick={() => setActiveViewId('doc')}
+                size="xs"
+                title="查看待处理的文档审阅批注"
+                variant={activeView.id === 'doc' ? 'secondary' : 'outline'}
+              >
+                <MessageSquareText className="size-3.5 text-primary" />
+                批注 {project.open_comments?.length}
+              </Button>
             )}
 
             {project.git?.enabled && (
@@ -625,27 +668,89 @@ export function App() {
           </div>
         )}
 
-        {/* Main Workspace (Zero Side Detail Drawer — Inline Card & Docked Bottom Strip) */}
+        {/* Main Workspace */}
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           <main className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
-            <ActiveViewComponent
-              focusScreenRequest={focusScreenRequest}
-              onForkModule={setForkModuleId}
-              onJumpToBoard={() => {
-                setFocusScreenRequest(null);
-                setActiveViewId('board');
-              }}
-              onJumpToScreen={handleJumpToScreen}
-              onSelectFeature={handleSelectFeature}
-              onWaveFilterChange={setWaveFilter}
-              project={project}
-              selectedFeatureId={selectedFeatureId}
-              theme={theme}
-              visibleFeatures={visibleFeatures}
-              waveFilter={waveFilter}
-            />
+            {activeView.id === 'doc' ? (
+              <PrdDocView
+                focusDocFeatureRequest={focusDocFeatureRequest}
+                focusScreenRequest={focusScreenRequest}
+                onForkModule={setForkModuleId}
+                onJumpToBoard={() => {
+                  setFocusScreenRequest(null);
+                  setActiveViewId('board');
+                }}
+                onJumpToDocFeature={handleJumpToDocFeature}
+                onJumpToScreen={handleJumpToScreen}
+                onOpenFeatureDetail={setDetailModalFeatureId}
+                onRefreshProject={() => {
+                  etagRef.current = '';
+                  setRefreshNonce((n) => n + 1);
+                }}
+                onRequestComment={setSelectionCommentDraft}
+                onSelectFeature={handleSelectFeature}
+                onWaveFilterChange={setWaveFilter}
+                project={project}
+                selectedFeatureId={selectedFeatureId}
+                selectedRepo={selectedRepo}
+                theme={theme}
+                visibleFeatures={visibleFeatures}
+                waveFilter={waveFilter}
+                workspaceUri={hostWorkspaceUri}
+              />
+            ) : (
+              <ActiveViewComponent
+                focusDocFeatureRequest={focusDocFeatureRequest}
+                focusScreenRequest={focusScreenRequest}
+                onForkModule={setForkModuleId}
+                onJumpToBoard={() => {
+                  setFocusScreenRequest(null);
+                  setActiveViewId('board');
+                }}
+                onJumpToDocFeature={handleJumpToDocFeature}
+                onJumpToScreen={handleJumpToScreen}
+                onOpenFeatureDetail={setDetailModalFeatureId}
+                onRefreshProject={() => {
+                  etagRef.current = '';
+                  setRefreshNonce((n) => n + 1);
+                }}
+                onSelectFeature={handleSelectFeature}
+                onWaveFilterChange={setWaveFilter}
+                project={project}
+                selectedFeatureId={selectedFeatureId}
+                selectedRepo={selectedRepo}
+                theme={theme}
+                visibleFeatures={visibleFeatures}
+                waveFilter={waveFilter}
+                workspaceUri={hostWorkspaceUri}
+              />
+            )}
           </main>
         </div>
+
+        <FeatureDetailDialog
+          featureId={detailModalFeatureId}
+          onJumpToDocFeature={handleJumpToDocFeature}
+          onJumpToScreen={handleJumpToScreen}
+          onOpenChange={(open) => {
+            if (!open) setDetailModalFeatureId(null);
+          }}
+          onRequestComment={setSelectionCommentDraft}
+          onSelectFeatureId={setDetailModalFeatureId}
+          project={project}
+        />
+
+        <SelectionCommentPopover
+          draft={selectionCommentDraft}
+          onCommentSaved={() => {
+            etagRef.current = '';
+            setRefreshNonce((n) => n + 1);
+          }}
+          onDraftChange={setSelectionCommentDraft}
+          project={project}
+          selectedRepo={selectedRepo}
+          workspaceUri={hostWorkspaceUri}
+        />
 
         <SubtreeForkDialog
           moduleId={forkModuleId}

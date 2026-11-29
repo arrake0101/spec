@@ -7,6 +7,7 @@ export const SPEC_DIR = '.spec';
 export const LEGACY_SPEC_DIR = '.specflow';
 export const DB_FILENAME = 'state.db';
 export const SNAPSHOT_FILENAME = 'snapshot.json';
+export const PRD_MD_FILENAME = 'PRD.md';
 export const PROTOTYPES_SUBDIR = 'prototypes';
 export const TOKENS_CSS_FILENAME = 'tokens.css';
 
@@ -101,6 +102,17 @@ CREATE TABLE IF NOT EXISTS flows (
   created_at    TEXT NOT NULL,
   updated_at    TEXT NOT NULL
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS review_comments (
+  id           TEXT PRIMARY KEY,
+  target_id    TEXT NOT NULL DEFAULT '',
+  section_ref  TEXT NOT NULL DEFAULT '',
+  selection    TEXT NOT NULL DEFAULT '',
+  comment      TEXT NOT NULL,
+  status       TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
+  created_at   TEXT NOT NULL,
+  resolved_at  TEXT
+) STRICT;
 `;
 
 export function inferModuleFromFiles(files = []) {
@@ -169,6 +181,11 @@ export function getDbPath(repoRoot) {
 export function getSnapshotPath(repoRoot) {
   const dirName = resolveSpecDirName(repoRoot);
   return path.join(repoRoot, dirName, SNAPSHOT_FILENAME);
+}
+
+export function getPrdMarkdownPath(repoRoot) {
+  const dirName = resolveSpecDirName(repoRoot);
+  return path.join(repoRoot, dirName, PRD_MD_FILENAME);
 }
 
 export function getPrototypesDir(repoRoot) {
@@ -697,6 +714,23 @@ export function populateDbFromSnapshotObject(db, raw) {
       );
     }
 
+    for (const rc of raw.review_comments || []) {
+      if (!rc || !rc.id || !rc.comment) continue;
+      db.prepare(
+        `INSERT OR REPLACE INTO review_comments (id, target_id, section_ref, selection, comment, status, created_at, resolved_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        String(rc.id),
+        String(rc.target_id || ''),
+        String(rc.section_ref || ''),
+        String(rc.selection || ''),
+        String(rc.comment),
+        rc.status === 'resolved' ? 'resolved' : 'open',
+        rc.created_at || now,
+        rc.resolved_at || null
+      );
+    }
+
     db.exec('COMMIT;');
   } catch (err) {
     try {
@@ -870,6 +904,7 @@ export function inspectDatabaseTables(repoRoot) {
         'screen_features',
         'flows',
         'questions',
+        'review_comments',
         'verifications',
         'reqs',
         'req_deps',

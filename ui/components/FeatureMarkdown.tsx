@@ -435,14 +435,18 @@ function parseMarkdownBlocks(rawRule: string): {
 function renderListBlock(
   list: ListBlockNode,
   keyPrefix: string,
-  isNested = false
+  isNested = false,
+  editorial = false
 ): ReactNode {
   const ListTag = list.kind === 'ol' ? 'ol' : 'ul';
   return (
     <ListTag
       className={cn(
-        'm-0 space-y-1 text-muted-foreground',
-        list.kind === 'ol' ? 'list-decimal pl-[18px]' : 'list-disc pl-4',
+        'm-0',
+        editorial
+          ? 'space-y-1.5 text-foreground/88 leading-[1.72]'
+          : 'space-y-1 text-muted-foreground',
+        list.kind === 'ol' ? 'list-decimal pl-5' : 'list-disc pl-[18px]',
         isNested && 'mt-1'
       )}
       key={keyPrefix}
@@ -454,14 +458,17 @@ function renderListBlock(
             <span>{renderInlineMarkdown(item.content, itemKey)}</span>
             {item.extraLines.map((extra, exIdx) => (
               <div
-                className="mt-0.5 text-muted-foreground leading-relaxed break-words"
+                className={cn(
+                  'mt-0.5 leading-relaxed break-words',
+                  editorial ? 'text-foreground/85' : 'text-muted-foreground'
+                )}
                 key={`${itemKey}-ex-${exIdx}`}
               >
                 {renderInlineMarkdown(extra, `${itemKey}-ex-${exIdx}`)}
               </div>
             ))}
             {item.children.map((sub, subIdx) =>
-              renderListBlock(sub, `${itemKey}-sub-${subIdx}`, true)
+              renderListBlock(sub, `${itemKey}-sub-${subIdx}`, true, editorial)
             )}
           </li>
         );
@@ -474,14 +481,17 @@ export interface FeatureMarkdownProps {
   text: string;
   className?: string;
   emptyPlaceholder?: string;
+  variant?: 'compact' | 'editorial';
 }
 
 export function FeatureMarkdown({
   text,
   className,
   emptyPlaceholder = '（未填写需求与验收说明）',
+  variant = 'compact',
 }: FeatureMarkdownProps) {
   const { blocks, isLegacySemicolon } = parseMarkdownBlocks(text);
+  const editorial = variant === 'editorial';
 
   if (blocks.length === 0) {
     return (
@@ -496,7 +506,10 @@ export function FeatureMarkdown({
   return (
     <div
       className={cn(
-        'spec-feature-md flex min-w-0 flex-col gap-1.5 text-xs leading-relaxed break-words',
+        'spec-feature-md flex min-w-0 flex-col break-words',
+        editorial
+          ? 'gap-2 text-[13.5px] leading-[1.74] text-foreground/88'
+          : 'gap-1.5 text-xs leading-relaxed',
         className
       )}
       data-legacy-semicolon={isLegacySemicolon ? 'true' : undefined}
@@ -506,7 +519,10 @@ export function FeatureMarkdown({
         if (block.type === 'heading') {
           return (
             <div
-              className="font-semibold text-foreground leading-snug break-words"
+              className={cn(
+                'font-semibold text-foreground leading-snug break-words',
+                editorial && idx > 0 && 'mt-2.5 text-[13.5px]'
+              )}
               key={key}
             >
               {renderInlineMarkdown(block.text, key)}
@@ -520,8 +536,14 @@ export function FeatureMarkdown({
           return (
             <p
               className={cn(
-                'm-0 leading-relaxed break-words',
-                isLead ? 'text-foreground' : 'text-muted-foreground'
+                'm-0 break-words',
+                editorial
+                  ? isLead
+                    ? 'text-muted-foreground text-[13px] leading-relaxed'
+                    : 'text-foreground/88 leading-[1.74]'
+                  : isLead
+                    ? 'text-foreground leading-relaxed'
+                    : 'text-muted-foreground leading-relaxed'
               )}
               key={key}
             >
@@ -533,7 +555,7 @@ export function FeatureMarkdown({
         if (block.type === 'code') {
           return (
             <pre
-              className="m-0 overflow-x-auto rounded-md border bg-background/80 p-2 font-mono text-[11.5px] text-foreground leading-relaxed whitespace-pre-wrap break-words"
+              className="m-0 overflow-x-auto rounded-md border bg-background/80 p-2.5 font-mono text-[12px] text-foreground leading-relaxed whitespace-pre-wrap break-words"
               key={key}
             >
               <code>{block.code}</code>
@@ -541,7 +563,7 @@ export function FeatureMarkdown({
           );
         }
 
-        return renderListBlock(block, key, false);
+        return renderListBlock(block, key, false, editorial);
       })}
     </div>
   );

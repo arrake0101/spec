@@ -23,6 +23,7 @@ export interface ScreenVariantItem {
 
 export interface ScreenItem {
   id: string;
+  seq?: string;
   title: string;
   responsibility: string;
   layout: string;
@@ -46,6 +47,7 @@ export interface ScreenItem {
 
 export interface ModuleItem {
   id: string;
+  seq?: string;
   title: string;
   kind: ModuleKind;
   responsibility: string;
@@ -92,6 +94,10 @@ export interface LastVerifyInfo {
 
 export interface FeatureItem {
   id: string;
+  seq?: string;
+  parent_seq?: string;
+  dep_seqs?: string[];
+  waiting_on_seqs?: string[];
   parent_id: string;
   parent_title: string;
   parent_kind: ModuleKind;
@@ -127,6 +133,17 @@ export interface QuestionItem {
   resolved_at: string | null;
   commit_sha?: string | null;
   commit_index?: number | null;
+}
+
+export interface ReviewCommentItem {
+  id: string;
+  target_id: string;
+  section_ref: string;
+  selection: string;
+  comment: string;
+  status: 'open' | 'resolved';
+  created_at: string;
+  resolved_at: string | null;
 }
 
 export type FlowWarningKind =
@@ -207,10 +224,13 @@ export interface ProjectState {
     cut: number;
     module_count: number;
     screen_count: number;
+    open_comment_count?: number;
   };
   next_ready: string[];
   open_questions: QuestionItem[];
   questions: QuestionItem[];
+  open_comments?: ReviewCommentItem[];
+  review_comments?: ReviewCommentItem[];
   modules: ModuleItem[];
   screens?: ScreenItem[];
   rtm_triplets?: string[];
@@ -247,12 +267,28 @@ declare global {
       conversationId?: string;
       fetch?: typeof fetch;
       onWorkspaceChange?: (listener: (uris: string[]) => void) => () => void;
+      ui?: {
+        addArtifactComment?: (payload: {
+          uri?: string;
+          comment: string;
+          selection?: string;
+          pageTitle?: string;
+        }) => void;
+      };
+      agent?: {
+        sendMessage?: (message: string, conversationId?: string) => Promise<void>;
+      };
     };
   }
 }
 
 export interface FocusScreenRequest {
   screenId: string;
+  seq: number;
+}
+
+export interface FocusDocFeatureRequest {
+  featureId: string;
   seq: number;
 }
 
@@ -352,10 +388,16 @@ export interface ViewProps {
   visibleFeatures: FeatureItem[];
   selectedFeatureId: string | null;
   onSelectFeature: (id: string | null) => void;
+  onOpenFeatureDetail?: (featureId: string) => void;
+  onJumpToDocFeature?: (featureId: string) => void;
+  focusDocFeatureRequest?: FocusDocFeatureRequest | null;
   focusScreenRequest?: FocusScreenRequest | null;
   onJumpToScreen?: (screenId: string) => void;
   onJumpToBoard?: () => void;
   onForkModule?: (moduleId: string) => void;
+  onRefreshProject?: () => void;
+  selectedRepo?: string;
+  workspaceUri?: string;
   theme?: 'light' | 'dark';
   waveFilter?: string;
   onWaveFilterChange?: (wave: string) => void;

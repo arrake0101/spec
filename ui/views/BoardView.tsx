@@ -127,6 +127,7 @@ function FeatureCard({
   isExpanded,
   showRawMarkdown,
   onToggleExpand,
+  onOpenFeatureDetail,
   onJumpToScreen,
 }: {
   feature: FeatureItem;
@@ -136,12 +137,15 @@ function FeatureCard({
   isExpanded: boolean;
   showRawMarkdown: boolean;
   onToggleExpand: (id: string) => void;
+  onOpenFeatureDetail?: (featureId: string) => void;
   onJumpToScreen?: (screenId: string) => void;
 }) {
   const st = STATE_META[feature.state];
   const planMeta = PLAN_META[feature.plan];
   const modColor = getModuleColor(feature.parent_id);
   const origin = getNodeOriginMeta(feature, gitEnabled);
+  const featSeq = feature.seq || feature.id;
+  const depLabels = feature.dep_seqs || feature.deps;
   const screenIds = useMemo(
     () => getFeatureScreenIds(feature, screens),
     [feature, screens]
@@ -219,23 +223,19 @@ function FeatureCard({
           )}
         </button>
 
-        {/* Row 1: ID + wave tag + non-active plan + module dot & ID + <- F1 + S1 jump chips + right status badge + ChevronDown */}
+        {/* Row 1: Hierarchical seq + module title + <- seq + S1 jump chips + detail button + right status badge + ChevronDown */}
         <div className="pointer-events-none order-1 flex min-w-0 flex-wrap items-center justify-between gap-1.5 text-xs">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="font-mono font-semibold text-xs text-foreground">
-              {feature.id}
+            <span
+              className="font-mono font-semibold text-primary text-xs"
+              title={`序号 ${featSeq} · ID: ${feature.id}`}
+            >
+              {featSeq}
             </span>
 
-            {origin && (
-              <span
-                className={cn(
-                  'rounded px-1.5 py-0.5 font-mono text-[10.5px] leading-none',
-                  origin.isNew
-                    ? 'bg-info/12 text-info-foreground'
-                    : 'bg-muted text-muted-foreground'
-                )}
-              >
-                {origin.isNew ? '本波新增' : `#${feature.added_commit_index}`}
+            {origin && origin.isNew && (
+              <span className="rounded bg-info/12 px-1.5 py-0.5 font-mono text-[10.5px] text-info-foreground leading-none">
+                本波新增
               </span>
             )}
 
@@ -245,22 +245,27 @@ function FeatureCard({
               </Badge>
             )}
 
-            <span className="inline-flex min-w-0 items-center gap-1 rounded-md bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+            <span
+              className="inline-flex min-w-0 items-center gap-1 rounded-md bg-secondary px-1.5 py-0.5 text-[11px] text-muted-foreground"
+              title={`${feature.parent_seq ? `${feature.parent_seq}. ` : ''}${feature.parent_title} (${feature.parent_id})`}
+            >
               <span
                 aria-hidden="true"
                 className="size-1.5 shrink-0 rounded-full"
                 style={{ backgroundColor: modColor }}
               />
-              <span className="max-w-24 truncate">{feature.parent_id}</span>
+              <span className="max-w-28 truncate">
+                {feature.parent_title || feature.parent_id}
+              </span>
             </span>
 
-            {feature.deps.length > 0 && (
+            {depLabels.length > 0 && (
               <span
                 className="inline-flex items-center gap-0.5 truncate font-mono text-[11px] text-muted-foreground"
-                title={`前置依赖: ${feature.deps.join(', ')}`}
+                title={`前置依赖: ${depLabels.join(', ')}`}
               >
-                ← {feature.deps.slice(0, 2).join(', ')}
-                {feature.deps.length > 2 ? ` +${feature.deps.length - 2}` : ''}
+                ← {depLabels.slice(0, 2).join(', ')}
+                {depLabels.length > 2 ? ` +${depLabels.length - 2}` : ''}
               </span>
             )}
 
@@ -280,6 +285,17 @@ function FeatureCard({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            {onOpenFeatureDetail && (
+              <button
+                aria-label={`查看 ${featSeq} 详细规格`}
+                className="pointer-events-auto relative z-10 cursor-pointer rounded border border-transparent px-1.5 py-0.5 text-[11px] text-muted-foreground transition hover:border-border hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => onOpenFeatureDetail(feature.id)}
+                title="弹窗展开完整详细规格与划选批注"
+                type="button"
+              >
+                详细
+              </button>
+            )}
             <Badge className="shrink-0" size="sm" variant={st.badgeVariant}>
               {st.short}
             </Badge>
@@ -690,6 +706,7 @@ export function BoardView({
   visibleFeatures,
   selectedFeatureId,
   onSelectFeature,
+  onOpenFeatureDetail,
   onJumpToScreen,
   onForkModule,
 }: ViewProps) {
@@ -1147,6 +1164,7 @@ export function BoardView({
                               isExpanded={expandedFeatureIds.has(feat.id)}
                               key={feat.id}
                               onJumpToScreen={onJumpToScreen}
+                              onOpenFeatureDetail={onOpenFeatureDetail}
                               onToggleExpand={handleToggleCardExpand}
                               openQuestionsMap={openQuestionsMap}
                               screens={screens}
@@ -1267,8 +1285,11 @@ export function BoardView({
                           >
                             {mod.kind === 'screen' ? 'Screen' : 'Module'}
                           </Badge>
-                          <span className="font-mono font-semibold text-foreground">
-                            {mod.id}
+                          <span
+                            className="font-mono font-semibold text-primary"
+                            title={`ID: ${mod.id}`}
+                          >
+                            {mod.seq ? `${mod.seq}.` : mod.id}
                           </span>
                           <span className="truncate font-semibold text-foreground">
                             {mod.title}
@@ -1348,6 +1369,7 @@ export function BoardView({
                                     isExpanded={expandedFeatureIds.has(feat.id)}
                                     key={feat.id}
                                     onJumpToScreen={onJumpToScreen}
+                                    onOpenFeatureDetail={onOpenFeatureDetail}
                                     onToggleExpand={handleToggleCardExpand}
                                     openQuestionsMap={openQuestionsMap}
                                     screens={screens}
@@ -1415,8 +1437,11 @@ export function BoardView({
                           ) : (
                             <Package className="size-3.5 shrink-0 text-muted-foreground" />
                           )}
-                          <span className="font-mono font-semibold text-xs text-foreground">
-                            {mod.id}
+                          <span
+                            className="font-mono font-semibold text-primary text-xs"
+                            title={`ID: ${mod.id}`}
+                          >
+                            {mod.seq ? `${mod.seq}.` : mod.id}
                           </span>
                           <span className="truncate font-semibold text-xs text-foreground">
                             {mod.title}
@@ -1484,6 +1509,7 @@ export function BoardView({
                           isExpanded={expandedFeatureIds.has(feat.id)}
                           key={feat.id}
                           onJumpToScreen={onJumpToScreen}
+                          onOpenFeatureDetail={onOpenFeatureDetail}
                           onToggleExpand={handleToggleCardExpand}
                           openQuestionsMap={openQuestionsMap}
                           screens={screens}
@@ -1567,6 +1593,7 @@ export function BoardView({
                             isExpanded={expandedFeatureIds.has(feat.id)}
                             key={feat.id}
                             onJumpToScreen={onJumpToScreen}
+                            onOpenFeatureDetail={onOpenFeatureDetail}
                             onToggleExpand={handleToggleCardExpand}
                             openQuestionsMap={openQuestionsMap}
                             screens={screens}

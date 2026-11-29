@@ -88,13 +88,13 @@ export function formatSkillReferencesText(refs) {
 export const SKILL_MD = `---
 name: spec
 description: >-
-  使用 SQLite 产品图谱（spec 1.1 CLI）管理脱水四块 PRD（产品总纲 Charter、能力模块树 Modules -> Features 结构化 Markdown 小文档与正交界面 Screens、按需业务闭环 Flows、拍板决策 Questions），内置默认技术栈与 UI 选型速查手册（references/），支持 spec apply 单轮原子批量建模、Mobbin/Figma->HTML 多变体原型预览、spec ui-check 多视口校验、同命令验证去重、分波存档与模块子树一键 Fork，并在支持 Sidecar 的宿主打开四视图工作台（推进看板、依赖拓扑与大纲树、界面与流转、波次与决策）。
+  使用 SQLite 产品图谱（spec 1.2 CLI）管理脱水四块 PRD（产品总纲 Charter、能力模块树 Modules -> Features 详细结构化 Markdown 规格与正交界面 Screens、按需业务闭环 Flows、拍板决策 Questions 与文档划选批注 Comments），自动派生层级大纲序号（1 -> 1.1）并从 SQLite 反向输出 .spec/PRD.md 结构化需求文档，内置默认技术栈与 UI 选型速查手册（references/），支持 spec apply 单轮原子批量建模、Mobbin/Figma->HTML 多变体原型预览、spec ui-check 多视口校验、同命令验证去重、分波存档与模块子树一键 Fork，并在支持 Sidecar 的宿主打开五视图工作台（需求文档按需展开与划选引用批注、推进看板、依赖拓扑与大纲树、界面与流转、波次与决策）。
   当目录存在 .spec/、用户输入 /spec、要求打开 Spec 工作台、或明确要求做新项目技术选型/UI 底座选型与重构时加载本技能。
 ---
 
-# Spec 1.1 协同规程（单轮原子建模 + 结构化 Markdown 小文档 + UI 级联原型先行 + 验证去重分波归档 + 模块子树 Fork）
+# Spec 1.2 协同规程（单轮原子建模 + 详细结构化规格 + SQLite 反向 PRD 按需展开与划选批注 + UI 原型先行 + 验证去重分波归档）
 
-本规程通过 **\`spec\` CLI (v1.1)** 管理产品边界、界面契约与验收闭环。底层数据库表结构（SQL DDL / ORM / JSON Schema）与源码文件路径清单**严禁写入产品图谱**（彻底移除 \`--files\` 维护负担），交由代码与迁移层固化。
+本规程通过 **\`spec\` CLI (v1.2)** 管理产品边界、界面契约与验收闭环。底层数据库表结构（SQL DDL / ORM / JSON Schema）与源码文件路径清单**严禁写入产品图谱**（彻底移除 \`--files\` 维护负担），交由代码与迁移层固化。引擎自动根据树结构派生人类易读层级序号（模块 \`1 / 2 / 3\` → 需求 \`1.1 / 1.2 / 2.1\`，界面 \`S1 / S2\`），并实时从 SQLite 反向生成 \`.spec/PRD.md\` 结构化文档。
 
 ## 仅查看右侧工作台时（Antigravity 宿主）
 
@@ -128,16 +128,22 @@ description: >-
 3. **能力模块与正交界面解耦（\`Modules\` × \`Screens\`）**：
    - \`spec mod set <M-ID>\` 聚焦纯粹业务/技术能力模块，\`spec feat set <F-ID> --parent <M-ID> --doc "..."\` 挂载原子功能；
    - 跨模块聚合的窗口或页面用 \`spec screen set <S-ID> --title "..." --layout "..." --features F1,F2 [--figma https://www.figma.com/design/AltEGKCjOODnSzFMt3YVaA] [--prototype .spec/prototypes/s1/]\` 正交关联（自动生成 \`Screen × Feature\` RTM 覆盖矩阵）。
-4. **单个 Feature 结构化 Markdown 小文档规范（\`doc\` / \`--doc\`，100% 兼容 \`rule\` / \`--rule\`，上限 1600 字符）**：
-   - 单个 Feature 的 \`doc\`（或兼容别名 \`rule\`，底层统一复用 \`features.rule\` 单列存储）推荐编写为**结构化 Markdown 小文档**，工作台卡片折叠态自动提取首行作为 1 行摘要，点击卡片原地展开完整文档：
+4. **单个 Feature 详细结构化 Markdown 规格规范（\`doc\` / \`--doc\`，兼容 \`rule\` / \`--rule\`，上限 8000 字符）**：
+   - 看板与拓扑卡片表面默认仅展示**「层级序号 + 标题 + 首行一句话摘要」**保持清爽，点击卡片或在「需求文档」按需展开时呈现完整详细设计，因此**切勿只写一两句空洞口号**，推荐按以下结构写清详细业务规格：
      \`\`\`markdown
-     首行一句话写清交付什么能力（工作台卡片折叠态自动取此行作为 1 行摘要）。
+     首行一句话写清交付什么能力与核心价值（卡片表面与文档收起态自动取此行作为 1 行摘要）。
 
-     - **设计思路**：1~2 句说明核心实现机制与边界（严禁写 SQL DDL 或源码路径清单）
-     - **验收规则**：
-       1. 正常路径确定性行为
-       2. 异常与边界条件处理
+     ### 业务场景与交互流程
+     - 角色/触发入口、关键交互反馈、状态变化与跨模块协同体验
+
+     ### 核心设计机制
+     - 核心协议、状态流转或算法策略与安全/性能边界（严禁写 SQL DDL 或源码文件路径清单）
+
+     ### 确定性验收规则与异常边界
+     1. 正常主路径确定性输入与输出断言
+     2. 异常、越界、并发或降级边界处理
      \`\`\`
+   - 用户在工作台「需求文档」或详情弹窗中划选文字添加审阅批注后，不仅会通过 AGY 桌面原生引用卡片带入对话，也会持久化到 SQLite \`review_comments\` 表并在 \`spec status\` 中提示；按批注完成规格修订后运行 \`spec comment resolve all\` 结清批注。
 5. **UI 级联规则与原型先行对齐门禁（\`Mobbin + Figma → 缺 Figma 用 Mobbin + HTML → 缺 Mobbin 直出 HTML\`）**：
    - 涉及界面时严格按 **\`Mobbin + Figma → 缺 Figma 用 Mobbin + HTML → 缺 Mobbin 直出 HTML\`** 级联执行：
      1. **\`Mobbin + Figma\`**：已接入 \`mobbin_mobbin\` 且具备 Figma（用户提供 Figma 链接如 \`https://www.figma.com/design/AltEGKCjOODnSzFMt3YVaA\`，或从零建稿前跑 \`whoami\` 确认配额充足）时，先搜 2~3 个真实上线产品界面锁定分栏密度，提取语义变量写入 \`.spec/tokens.css\` 并绑定 \`--figma\`；

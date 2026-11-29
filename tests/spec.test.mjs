@@ -664,6 +664,7 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
         'screen_features',
         'flows',
         'questions',
+        'review_comments',
         'verifications',
       ]
     );
@@ -2582,9 +2583,22 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
     assert.equal(stAfterDocEdit.features.find((f) => f.id === 'F_DOC_CLI').state, 'stale');
     assert.equal(stAfterDocEdit.features.find((f) => f.id === 'F_DOC_BATCH').state, 'stale');
 
-    // 4. Reject > 1600 chars with updated structured Markdown mini-doc guidance
-    const over1600Doc = `${cliMarkdownDoc}\n\n${'- 补充验收细节条目说明，用于构造超过一千六百字符上限的文档载荷。\n'.repeat(35)}`;
-    assert.ok(over1600Doc.length > 1600, `Expected >1600 chars, got ${over1600Doc.length}`);
+    // 4. Allow rich multi-section specs > 1600 chars (up to 8000) and reject > 8000 chars
+    const richSpec3000 = `${cliMarkdownDoc}\n\n### 业务场景与交互流程\n${'- 详细操作场景、交互状态流转与跨节点协同反馈说明。\n'.repeat(65)}`;
+    assert.ok(
+      richSpec3000.length > 1800 && richSpec3000.length < 8000,
+      `Expected richSpec3000 in 1800..8000, got ${richSpec3000.length}`
+    );
+    upsertFeature(dir, {
+      id: 'F_RICH_SPEC',
+      parent_id: 'M_AUTH',
+      title: '支持详细多章节结构化规格',
+      doc: richSpec3000,
+      plan: 'later',
+    });
+
+    const over8000Doc = `${cliMarkdownDoc}\n\n${'- 补充超长验收细节条目说明，用于构造超过八千字符上限的文档载荷。\n'.repeat(240)}`;
+    assert.ok(over8000Doc.length > 8000, `Expected >8000 chars, got ${over8000Doc.length}`);
 
     assert.throws(
       () =>
@@ -2592,12 +2606,12 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
           id: 'F_TOO_LONG',
           parent_id: 'M_AUTH',
           title: '超长文档拦截测试',
-          doc: over1600Doc,
+          doc: over8000Doc,
           verify_cmd: 'node -e "process.exit(0)"',
         }),
       (err) => {
-        assert.match(err.message, /上限 1600/);
-        assert.match(err.message, /结构化 Markdown 小文档/);
+        assert.match(err.message, /上限 8000/);
+        assert.match(err.message, /结构化 Markdown/);
         assert.doesNotMatch(err.message, /浓缩为一句话/);
         return true;
       }
@@ -2614,7 +2628,7 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
         '--title',
         'CLI超长文档拦截',
         '--doc',
-        over1600Doc,
+        over8000Doc,
         '--verify',
         'echo ok',
         '--json',
@@ -2887,6 +2901,138 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
       const sidecarSrc = fs.readFileSync(sidecarMainPath, 'utf8');
       assert.match(sidecarSrc, /buildExportPackPayload/);
       assert.match(sidecarSrc, /['"]\/api\/export-pack['"]/);
+      assert.match(sidecarSrc, /['"]\/api\/doc['"]/);
+      assert.match(sidecarSrc, /['"]\/api\/comments['"]/);
+    }
+  });
+
+  it('derives hierarchical 1->1.1 outline numbers, reverse-compiles .spec/PRD.md, and persists PRD review comments across CLI & HTTP APIs', async () => {
+    const dir = makeTempDir('spec-v12-prd-comments-');
+    initDatabase(dir);
+    applySpecBatch(dir, {
+      charter: {
+        goal: 'Spec 1.2 反向结构化 PRD 与划选批注验证',
+        form: 'desktop',
+        form_note: 'Wails v3 + React 19 + Coss UI；stateless',
+        non_goals: ['不做多端云同步'],
+      },
+      modules: [
+        { id: 'M_SHELL_CORE', title: '桌面外壳模块', resp: '承载主窗口与命令面板' },
+        { id: 'M_THEME_ENGINE', title: '主题与配置模块', resp: '管理语义主题与对比度守卫' },
+      ],
+      screens: [
+        {
+          id: 'S_MAIN_WINDOW',
+          title: '桌面主控台',
+          layout: '左侧导航轨 + 右侧主画布',
+          features: ['F_CMD_PALETTE', 'F_SETTINGS_THEME_SLICE'],
+        },
+      ],
+      features: [
+        {
+          id: 'F_CMD_PALETTE',
+          parent: 'M_SHELL_CORE',
+          title: '全局命令面板',
+          doc: '支持快捷键唤起全局命令检索。\n\n### 验收规则\n1. 按 Ctrl+K 在 50ms 内打开面板。',
+          verify: 'node -e "process.exit(0)"',
+        },
+        {
+          id: 'F_SETTINGS_THEME_SLICE',
+          parent: 'M_THEME_ENGINE',
+          title: '语义主题预设与对比度守卫',
+          doc: '管理双语义主题并拦截低对比度配置。\n\n### 核心设计机制\n- 校验正文与背景相对亮度对比度 >= 4.5:1。',
+          deps: ['F_CMD_PALETTE'],
+          verify: 'node -e "process.exit(0)"',
+        },
+      ],
+    });
+
+    const st = computeStatus(dir, { includeGit: false });
+    assert.deepEqual(
+      st.modules.map((m) => ({ id: m.id, seq: m.seq })),
+      [
+        { id: 'M_SHELL_CORE', seq: '1' },
+        { id: 'M_THEME_ENGINE', seq: '2' },
+      ]
+    );
+    assert.equal(st.screens[0].seq, 'S1');
+    assert.deepEqual(
+      st.features.map((f) => ({ id: f.id, seq: f.seq, dep_seqs: f.dep_seqs })),
+      [
+        { id: 'F_CMD_PALETTE', seq: '1.1', dep_seqs: [] },
+        { id: 'F_SETTINGS_THEME_SLICE', seq: '2.1', dep_seqs: ['1.1'] },
+      ]
+    );
+
+    // .spec/PRD.md was auto-generated from SQLite!
+    const prdPath = path.join(dir, '.spec', 'PRD.md');
+    assert.equal(fs.existsSync(prdPath), true);
+    const prdMd = fs.readFileSync(prdPath, 'utf8');
+    assert.match(prdMd, /# Spec 1\.2 反向结构化 PRD 与划选批注验证/);
+    assert.match(prdMd, /### 1\. 桌面外壳模块/);
+    assert.match(prdMd, /#### 2\.1 语义主题预设与对比度守卫/);
+    assert.match(prdMd, /前置依赖：1\.1/);
+
+    // CLI `spec comment add / ls / resolve` & HTTP `/api/doc` + `/api/comments`
+    assert.equal(
+      await runCli([
+        'comment',
+        'add',
+        '--dir',
+        dir,
+        '--target',
+        'F_SETTINGS_THEME_SLICE',
+        '--section',
+        '2.1 语义主题预设与对比度守卫',
+        '--quote',
+        '对比度 >= 4.5:1',
+        '--text',
+        '大字号标题对比度阈值可放宽至 3.0:1',
+        '--json',
+      ]),
+      0
+    );
+
+    const stWithComment = computeStatus(dir, { includeGit: false });
+    assert.equal(stWithComment.open_comments.length, 1);
+    assert.equal(stWithComment.open_comments[0].id, 'C1');
+    assert.match(
+      fs.readFileSync(prdPath, 'utf8'),
+      /大字号标题对比度阈值可放宽至 3\.0:1/
+    );
+
+    const uiSrv = await startUiServer(dir, 0);
+    try {
+      const docRes = await fetch(`http://127.0.0.1:${uiSrv.port}/api/doc`);
+      assert.equal(docRes.status, 200);
+      const docJson = await docRes.json();
+      assert.match(docJson.markdown, /#### 2\.1 语义主题预设与对比度守卫/);
+
+      const postCommentRes = await fetch(`http://127.0.0.1:${uiSrv.port}/api/comments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'add',
+          target_id: 'F_CMD_PALETTE',
+          section_ref: '1.1 全局命令面板',
+          selection: '50ms 内打开面板',
+          comment: '补充 Esc 关闭且还原焦点断言',
+        }),
+      });
+      assert.equal(postCommentRes.status, 200);
+      const postJson = await postCommentRes.json();
+      assert.equal(postJson.item.id, 'C2');
+      assert.equal(postJson.comments.length, 2);
+
+      const resolveRes = await fetch(`http://127.0.0.1:${uiSrv.port}/api/comments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'resolve', id: 'all' }),
+      });
+      assert.equal(resolveRes.status, 200);
+      assert.equal(computeStatus(dir, { includeGit: false }).open_comments.length, 0);
+    } finally {
+      await uiSrv.close();
     }
   });
 });

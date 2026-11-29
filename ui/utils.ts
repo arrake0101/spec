@@ -597,3 +597,249 @@ export async function copyTextSafe(text: string): Promise<boolean> {
     }
   }
 }
+
+
+export interface ProjectSeqMaps {
+  modSeqById: Map<string, string>;
+  scrSeqById: Map<string, string>;
+  featSeqById: Map<string, string>;
+}
+
+export function buildProjectSeqMaps(project: ProjectState): ProjectSeqMaps {
+  const modSeqById = new Map<string, string>();
+  project.modules.forEach((m, idx) => {
+    modSeqById.set(m.id, m.seq || String(idx + 1));
+  });
+
+  const allScreens = resolveProjectScreens(project);
+  const scrSeqById = new Map<string, string>();
+  allScreens.forEach((s, idx) => {
+    scrSeqById.set(s.id, s.seq || `S${idx + 1}`);
+  });
+
+  const featSeqById = new Map<string, string>();
+  const childCounters = new Map<string, number>();
+  for (const f of project.features) {
+    if (f.seq) {
+      featSeqById.set(f.id, f.seq);
+      continue;
+    }
+    const pSeq = modSeqById.get(f.parent_id) || '0';
+    const nextIdx = (childCounters.get(f.parent_id) || 0) + 1;
+    childCounters.set(f.parent_id, nextIdx);
+    featSeqById.set(f.id, `${pSeq}.${nextIdx}`);
+  }
+
+  return { modSeqById, scrSeqById, featSeqById };
+}
+
+export function compileClientPrdMarkdown(project: ProjectState): string {
+  const { modSeqById, scrSeqById, featSeqById } = buildProjectSeqMaps(project);
+  const screens = resolveProjectScreens(project);
+  const repoShort = project.repo_root.replace(/\\/g, '/').split('/').filter(Boolean).pop() || '项目';
+  const docTitle = project.charter.goal || `${repoShort} 产品需求与规格文档`;
+  const lines: string[] = [];
+
+  lines.push(`# ${docTitle}`);
+  lines.push('');
+  const metaParts: string[] = [];
+  if (project.charter.form) {
+    metaParts.push(
+      `形态：\`${project.charter.form}\`${project.charter.form_note ? `（${project.charter.form_note}）` : ''}`
+    );
+  }
+  metaParts.push(`本波必做进度：\`${project.summary.green}/${project.summary.active_total}\` 已落地`);
+  metaParts.push('状态真源：`.spec/state.db`');
+  lines.push(`> ${metaParts.join(' ｜ ')}`);
+  lines.push('');
+
+  lines.push('## 总纲 · 技术底座与不做边界');
+  lines.push('');
+  if (project.charter.goal) lines.push(`- **核心目标**：${project.charter.goal}`);
+  if (project.charter.form_note) lines.push(`- **技术底座与约束**：${project.charter.form_note}`);
+  if (project.charter.non_goals.length > 0) {
+    lines.push('- **明确不做边界（Non-Goals）**：');
+    for (const ng of project.charter.non_goals) lines.push(`  - ${ng}`);
+  }
+  lines.push('');
+
+  if (screens.length > 0) {
+    lines.push(`## 界面 · 界面空间契约（S1–S${screens.length}）`);
+    lines.push('');
+    for (const s of screens) {
+      const sSeq = scrSeqById.get(s.id) || s.id;
+      const covered = s.feature_ids.map((fid) => featSeqById.get(fid) || fid);
+      lines.push(`### ${sSeq} ${s.title} \`[${s.id}]\``);
+      if (s.responsibility) lines.push(`- **界面职责**：${s.responsibility}`);
+      if (s.layout) lines.push(`- **空间布局**：${s.layout}`);
+      if (s.prototype) lines.push(`- **参考原型**：\`${s.prototype}\``);
+      if (s.figma_url) lines.push(`- **Figma 稿件**：${s.figma_url}`);
+      if (covered.length > 0) lines.push(`- **承载需求**：${covered.join('、')}`);
+      lines.push('');
+    }
+  }
+
+  lines.push('## 功能模块与详细规格');
+  lines.push('');
+  const featsByMod = new Map<string, FeatureItem[]>();
+  for (const f of project.features) {
+    const arr = featsByMod.get(f.parent_id) || [];
+    arr.push(f);
+    featsByMod.set(f.parent_id, arr);
+  }
+
+  for (const m of project.modules) {
+    const mSeq = modSeqById.get(m.id) || m.id;
+    lines.push(`### ${mSeq}. ${m.title} \`[${m.id}]\``);
+    if (m.responsibility) {
+      lines.push('');
+      lines.push(m.responsibility);
+    }
+    lines.push('');
+    const children = featsByMod.get(m.id) || [];
+    for (const f of children) {
+      const fSeq = featSeqById.get(f.id) || f.id;
+      const depSeqs = f.deps.map((d) => featSeqById.get(d) || d);
+      lines.push(`#### ${fSeq} ${f.title}`);
+      const meta = [
+        `状态：${STATE_META[f.state].short}`,
+        `波次计划：\`${f.plan}\``,
+        `前置依赖：${depSeqs.length > 0 ? depSeqs.join('、') : '无'}`,
+      ];
+      if (f.verify_cmd) meta.push(`验收命令：\`${f.verify_cmd}\``);
+      meta.push(`ID：\`${f.id}\``);
+      lines.push(`> ${meta.join(' ｜ ')}`);
+      lines.push('');
+      lines.push(f.rule.trim() || '_（待补充详细规格说明）_');
+      lines.push('');
+    }
+  }
+
+  return lines.join('\n').trimEnd() + '\n';
+}
+
+export async function submitWorkbenchComment(params: {
+  project: ProjectState;
+  targetId?: string;
+  sectionRef: string;
+  selection: string;
+  comment: string;
+  sendDirectToChat?: boolean;
+  selectedRepo?: string;
+  workspaceUri?: string;
+}): Promise<{ savedToDb: boolean; attachedToHost: boolean; sentToAgent: boolean }> {
+  const {
+    project,
+    targetId = '',
+    sectionRef,
+    selection,
+    comment,
+    sendDirectToChat = false,
+    selectedRepo,
+    workspaceUri,
+  } = params;
+
+  const cleanComment = comment.trim() || '请审阅并调整此处规格';
+  const cleanQuote = selection.trim();
+  const prdUri = `${project.repo_root.replace(/\\/g, '/').replace(/\/+$/, '')}/.spec/PRD.md`;
+
+  let attachedToHost = false;
+  let sentToAgent = false;
+  let savedToDb = false;
+
+  // 1. Official Antigravity Desktop Sidecar review comment attachment (chips onto next chat prompt)
+  if (!sendDirectToChat && window.sidecar?.ui?.addArtifactComment) {
+    try {
+      window.sidecar.ui.addArtifactComment({
+        uri: prdUri,
+        pageTitle: `${sectionRef} · Spec 1.2 PRD`,
+        selection: cleanQuote,
+        comment: cleanComment,
+      });
+      attachedToHost = true;
+    } catch {
+      // ignore if host declines
+    }
+  }
+
+  // 2. Persist into SQLite `review_comments` via `/api/comments` (host-agnostic source of truth!)
+  try {
+    const searchParams = new URLSearchParams(window.location.search);
+    const convId =
+      window.sidecar?.conversationId || searchParams.get('conversationId') || '';
+    const repo = selectedRepo || project.repo_root || searchParams.get('repo') || '';
+    const workspace = workspaceUri || searchParams.get('workspace') || '';
+    const res = await sidecarFetch('/api/comments', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'add',
+        target_id: targetId,
+        section_ref: sectionRef,
+        selection: cleanQuote,
+        comment: cleanComment,
+        conversationId: convId,
+        repo,
+        workspace,
+      }),
+    });
+    savedToDb = res.ok;
+  } catch {
+    savedToDb = false;
+  }
+
+  // 3. Optional direct send into active AGY conversation (`window.sidecar.agent.sendMessage`)
+  const formattedQuoteMsg = cleanQuote
+    ? `针对 PRD「${sectionRef}」的批注：\n> ${cleanQuote}\n\n修改意见：${cleanComment}`
+    : `针对 PRD「${sectionRef}」的修改意见：${cleanComment}`;
+
+  if (sendDirectToChat && window.sidecar?.agent?.sendMessage) {
+    try {
+      await window.sidecar.agent.sendMessage(
+        formattedQuoteMsg,
+        window.sidecar.conversationId
+      );
+      sentToAgent = true;
+    } catch {
+      sentToAgent = false;
+    }
+  }
+
+  if (!attachedToHost && !sentToAgent) {
+    await copyTextSafe(formattedQuoteMsg);
+  }
+
+  return { savedToDb, attachedToHost, sentToAgent };
+}
+
+export async function mutateWorkbenchCommentStatus(params: {
+  project: ProjectState;
+  action: 'resolve' | 'remove' | 'clear';
+  id?: string;
+  selectedRepo?: string;
+  workspaceUri?: string;
+}): Promise<boolean> {
+  try {
+    const searchParams = new URLSearchParams(window.location.search);
+    const convId =
+      window.sidecar?.conversationId || searchParams.get('conversationId') || '';
+    const repo =
+      params.selectedRepo || params.project.repo_root || searchParams.get('repo') || '';
+    const workspace = params.workspaceUri || searchParams.get('workspace') || '';
+    const res = await sidecarFetch('/api/comments', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: params.action,
+        id: params.id || 'all',
+        only_resolved: params.action === 'clear',
+        conversationId: convId,
+        repo,
+        workspace,
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}

@@ -3,18 +3,24 @@ import path from 'node:path';
 import { findRepoRoot, initDatabase, inspectDatabaseTables } from './db.mjs';
 import {
   addQuestion,
+  addReviewComment,
   applySpecBatch,
   clearCharter,
+  clearReviewComments,
   commitWave,
   computeStatus,
+  exportPrdDocument,
   exportSpecPack,
   importSpecPack,
+  listReviewComments,
   removeFeature,
   removeFlow,
   removeModule,
   removeQuestion,
+  removeReviewComment,
   removeScreen,
   resolveQuestion,
+  resolveReviewComment,
   setCharter,
   upsertFeature,
   upsertFlow,
@@ -35,14 +41,15 @@ import {
 import { startUiServer } from './server.mjs';
 import { DEFAULT_UI_VIEWPORTS, runUiCheck } from './ui-check.mjs';
 
-export const VERSION = '1.1.0';
+export const VERSION = '1.2.0';
 
-const HELP_TEXT = `spec v${VERSION} — 极简四块产品图谱 · 正交界面多变体预览 · 验证自动去重 · 分波存档与子树 Fork
+const HELP_TEXT = `spec v${VERSION} — 极简四块产品图谱 · 反向结构化 PRD 与按需展开批注 · 验证去重 · 分波存档与子树 Fork
 
 用法:
   spec init [--pi] [--claude] [--agents] [--no-git] [--dir <path>] [--json]
   spec status [--focus] [--json]
   spec apply [-f <file.json|->] [--dir <path>] [--json]
+  spec doc [-o <PRD.md>] [--dir <path>] [--json]
 
   # 板块 1：产品总纲（Charter）
   spec charter set [--goal <一句话目标>] [--form <cli|web|desktop>] [--note <技术栈/UI底座与视觉基调>] [--non-goals <红线1,红线2>]
@@ -50,7 +57,7 @@ const HELP_TEXT = `spec v${VERSION} — 极简四块产品图谱 · 正交界面
   spec charter clear
 
   # 板块 3：两层能力树（Modules -> Features）与正交界面（Screens <-> Features）
-  spec mod set <id> --title <标题> [--kind <module|screen>] [--resp <一句话职责边界>] [--layout <空间分栏>] [--prototype <.spec/prototypes/xx.html>] [--figma <url>] [--features F1,F2]
+  spec mod set <id> --title <标题> [--kind <module|screen>] [--resp <职责边界>] [--layout <空间分栏>] [--prototype <.spec/prototypes/xx.html>] [--figma <url>] [--features F1,F2]
   spec mod rm <id> [--force]
   spec mod ls [--kind <module|screen>] [--json]
 
@@ -58,7 +65,7 @@ const HELP_TEXT = `spec v${VERSION} — 极简四块产品图谱 · 正交界面
   spec screen rm <S-ID> [--force]
   spec screen ls [--json]
 
-  spec feat set <id> --parent <模块ID> --title <标题> [--doc <结构化Markdown小文档> | --rule <确定性业务规则>] [--deps F1,F2] [--plan <active|later|cut>] [--verify <可执行验收命令>]
+  spec feat set <id> --parent <模块ID> --title <标题> [--doc <详细结构化Markdown规格> | --rule <确定性业务规则>] [--deps F1,F2] [--plan <active|later|cut>] [--verify <可执行验收命令>]
   spec feat rm <id>
   spec feat ls [--parent <模块ID>] [--plan <active|later|cut>] [--json]
 
@@ -67,11 +74,17 @@ const HELP_TEXT = `spec v${VERSION} — 极简四块产品图谱 · 正交界面
   spec flow rm <id>
   spec flow ls [--scene <业务场景>] [--json]
 
-  # 板块 4：拍板决策（Questions）
+  # 板块 4：拍板决策（Questions）与文档划选批注（Comments）
   spec q add <id> --ask <问题与推荐项> [--blocks M1,S1,F1]
   spec q resolve <id> [--answer <拍板结论>]
   spec q rm <id>
   spec q ls [--all] [--json]
+
+  spec comment add --text <批注意见> [--target <F-ID>] [--section <章节定位>] [--quote <划选原文>] [--json]
+  spec comment ls [--all] [--json]
+  spec comment resolve [<C-ID|all>] [--json]
+  spec comment rm <C-ID> [--json]
+  spec comment clear [--resolved] [--json]
 
   # 跨项目子树导出与 Fork 复用
   spec export [--module M1] [--screen S1] [-o <pack.spec-pack.json>] [--json]
@@ -84,9 +97,9 @@ const HELP_TEXT = `spec v${VERSION} — 极简四块产品图谱 · 正交界面
   spec commit [-m <提交说明>] [--allow-warnings] [--json]
 
   # 诊断、工作台与技能安装
-  spec db [--table <charter|modules|screens|features|feature_deps|screen_features|flows|questions|verifications>] [--json]
+  spec db [--table <charter|modules|screens|features|feature_deps|screen_features|flows|questions|review_comments|verifications>] [--json]
   spec ui [--port 4310]
-  spec skill install [<pi|claude|agents>] [--pi] [--claude] [--agents] [--target <pi|claude|agents>] [--json]
+  spec skill install [<pi|claude|agents>] [--pi] [--claude] [--agents] [--target <pi|claude|agents>] [--global|-g] [--json]
   spec skill show [--refs|--tech|--ui] [--json]
   spec skill ref [<tech|ui|all>] [--tech] [--ui] [--topic <tech|ui|all>] [--json]
 `;
@@ -116,6 +129,7 @@ const BOOLEAN_FLAGS = new Set([
   'global',
   'agy',
   'codex',
+  'resolved',
 ]);
 
 const REPEATABLE_CSV_FLAGS = new Set([
@@ -307,6 +321,15 @@ function printStatusText(st) {
     }
   }
 
+  if (Array.isArray(st.open_comments) && st.open_comments.length > 0) {
+    console.log(`\n💬 待处理文档审阅批注 (${st.open_comments.length} 条):`);
+    for (const c of st.open_comments) {
+      const ref = c.section_ref || c.target_id || 'PRD';
+      const quote = c.selection ? ` 「${c.selection}」` : '';
+      console.log(`  📌 ${c.id} [${ref}]${quote} => ${c.comment}`);
+    }
+  }
+
   console.log('\n产品功能模块树:');
   const modIdsSet = new Set(st.modules.map((m) => m.id));
   const orthogonalScreens = (st.screens || []).filter((scr) => !modIdsSet.has(scr.id));
@@ -320,7 +343,9 @@ function printStatusText(st) {
       featsByMod.get(f.parent_id).push(f);
     }
 
-    for (const m of st.modules) {
+    for (let mIdx = 0; mIdx < st.modules.length; mIdx++) {
+      const m = st.modules[mIdx];
+      const mSeq = m.seq || String(mIdx + 1);
       const children = featsByMod.get(m.id) || [];
       if (st.features.length < st.all_features_count && children.length === 0) continue;
       const icon = m.kind === 'screen' ? '🖥️' : '📦';
@@ -329,7 +354,7 @@ function printStatusText(st) {
           ? ` [原型: ${m.prototype}${m.prototype_exists ? ' ✓' : ' (待生成)'}]`
           : '';
       console.log(
-        `  ${icon} ${m.id} (${m.kind}) ${m.title}${m.responsibility ? ` — ${m.responsibility}` : ''}${protoTag}`
+        `  ${icon} ${mSeq}. ${m.title} [${m.id}]${m.responsibility ? ` — ${m.responsibility}` : ''}${protoTag}`
       );
       if (m.kind === 'screen' && m.layout) {
         console.log(`     └─ 布局: ${m.layout}`);
@@ -337,15 +362,23 @@ function printStatusText(st) {
       if (children.length === 0) {
         console.log('     (暂无下属原子功能)');
       } else {
-        for (const f of children) {
-          const depsStr = f.deps.length ? ` <- [${f.deps.join(', ')}]` : '';
+        for (let fIdx = 0; fIdx < children.length; fIdx++) {
+          const f = children[fIdx];
+          const fSeq = f.seq || `${mSeq}.${fIdx + 1}`;
+          const depLabels =
+            Array.isArray(f.dep_seqs) && f.dep_seqs.length > 0 ? f.dep_seqs : f.deps;
+          const depsStr = depLabels.length ? ` <- [${depLabels.join(', ')}]` : '';
+          const waitLabels =
+            Array.isArray(f.waiting_on_seqs) && f.waiting_on_seqs.length > 0
+              ? f.waiting_on_seqs
+              : f.waiting_on;
           const waitStr =
-            f.state === 'waiting' && f.waiting_on.length
-              ? ` (等 ${f.waiting_on.join(', ')})`
+            f.state === 'waiting' && waitLabels.length
+              ? ` (等 ${waitLabels.join(', ')})`
               : '';
           const reason = f.stale_reason ? ` (${f.stale_reason})` : '';
           console.log(
-            `     ${STATE_ICON[f.state] || '•'} ${f.id} [${f.plan}] ${f.title}${depsStr}${waitStr}${reason}`
+            `     ${STATE_ICON[f.state] || '•'} ${fSeq} ${f.title} [${f.id} · ${f.plan}]${depsStr}${waitStr}${reason}`
           );
         }
       }
@@ -1004,6 +1037,81 @@ export async function runCli(argv) {
         return 0;
       }
       throw new Error('用法: spec q <add|resolve|rm|ls> ...');
+    }
+
+    if (cmd === 'doc' || cmd === 'prd') {
+      if (flags.out !== undefined && !String(flags.out).trim()) {
+        throw new Error('参数 -o/--out 不能为空');
+      }
+      const outPath = flags.out !== undefined ? String(flags.out) : '';
+      const res = exportPrdDocument(root, { outPath });
+      recordActiveRepo(root);
+      if (flags.json) {
+        console.log(JSON.stringify(res, null, 2));
+      } else if (outPath) {
+        console.log(`✅ 已反向生成结构化 PRD 文档 -> ${res.prd_path} (${res.char_count} 字符)`);
+      } else {
+        process.stdout.write(res.markdown);
+      }
+      return 0;
+    }
+
+    if (cmd === 'comment' || cmd === 'comments') {
+      if (sub === 'add') {
+        const text = flags.text ?? flags.comment ?? flags.message ?? rest.join(' ');
+        const res = addReviewComment(root, {
+          id: flags.id || '',
+          target_id: flags.target ?? flags['target-id'] ?? '',
+          section_ref: flags.section ?? flags['section-ref'] ?? '',
+          selection: flags.quote ?? flags.selection ?? '',
+          comment: text,
+        });
+        recordActiveRepo(root);
+        if (flags.json) console.log(JSON.stringify(res, null, 2));
+        else console.log(`已记录审阅批注 ${res.id} [${res.section_ref || res.target_id || 'PRD'}]`);
+        return 0;
+      }
+      if (sub === 'resolve') {
+        const target = rest[0] || (flags.all ? 'all' : 'all');
+        const res = resolveReviewComment(root, target);
+        recordActiveRepo(root);
+        if (flags.json) console.log(JSON.stringify(res, null, 2));
+        else if (res.resolved_all) console.log(`已将 ${res.count} 条待处理批注标记为已处理`);
+        else console.log(`已处理批注 ${res.id}`);
+        return 0;
+      }
+      if (sub === 'rm' || sub === 'remove') {
+        const res = removeReviewComment(root, rest[0]);
+        recordActiveRepo(root);
+        if (flags.json) console.log(JSON.stringify(res, null, 2));
+        else console.log(`已删除批注 ${res.removed}`);
+        return 0;
+      }
+      if (sub === 'clear') {
+        const res = clearReviewComments(root, { onlyResolved: Boolean(flags.resolved) });
+        recordActiveRepo(root);
+        if (flags.json) console.log(JSON.stringify(res, null, 2));
+        else console.log(`已清理 ${res.removed_count} 条批注记录`);
+        return 0;
+      }
+      if (sub === 'ls' || !sub) {
+        const list = listReviewComments(root, { includeResolved: Boolean(flags.all) });
+        if (flags.json) {
+          console.log(JSON.stringify(list, null, 2));
+        } else if (list.length === 0) {
+          console.log('暂无待处理的文档审阅批注');
+        } else {
+          for (const c of list) {
+            const ref = c.section_ref || c.target_id || 'PRD';
+            const quote = c.selection ? ` 「${c.selection}」` : '';
+            console.log(
+              `${c.status === 'open' ? '📌' : '✅'} ${c.id} [${ref}]${quote} => ${c.comment}`
+            );
+          }
+        }
+        return 0;
+      }
+      throw new Error('用法: spec comment <add|ls|resolve|rm|clear> ...');
     }
 
     if (cmd === 'export' || (cmd === 'pack' && sub === 'export')) {
