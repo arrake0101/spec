@@ -268,6 +268,7 @@ declare global {
       fetch?: typeof fetch;
       onWorkspaceChange?: (listener: (uris: string[]) => void) => () => void;
       ui?: {
+        toggleAuxPane?: (request: { tabType: string; uri: string }) => void;
         addArtifactComment?: (payload: {
           uri?: string;
           comment: string;

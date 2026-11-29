@@ -2296,6 +2296,7 @@ export function BlueprintView({
                   nodeTypes={canvasNodeTypes}
                   nodes={dagGraph.nodes}
                   onNodeClick={(_, node) => onSelectFeature(node.id)}
+                  onNodeDoubleClick={(_, node) => onOpenFeatureDetail?.(node.id)}
                   onPaneClick={() => onSelectFeature(null)}
                   proOptions={{ hideAttribution: true }}
                 >

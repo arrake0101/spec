@@ -9,6 +9,7 @@ import {
   compilePrdMarkdown,
   computeStatus,
   discoverScreenVariants,
+  exportPrdDocument,
   exportSpecPack,
   listReviewComments,
   normalizePrototypeRelPath,
@@ -733,11 +734,19 @@ export function buildExportPackPayload(repoRoot, { moduleId = '', screenId = '' 
   };
 }
 
-export function buildDocPayload(repoRoot) {
+export function buildDocPayload(repoRoot, { materialize = false } = {}) {
   if (!repoRoot || !String(repoRoot).trim()) {
     const err = new Error('未指定有效的 Spec 项目目录');
     err.statusCode = 400;
     throw err;
+  }
+  if (materialize) {
+    const res = exportPrdDocument(repoRoot);
+    return {
+      repo_root: repoRoot,
+      prd_path: res.prd_path,
+      markdown: res.markdown,
+    };
   }
   const st = computeStatus(repoRoot, { includeGit: false });
   return {
@@ -1001,7 +1010,10 @@ export function startUiServer(repoRoot, port = 4310) {
           fallbackRoot: workspace || repoRoot || '',
           extraRoots: repoRoot ? [repoRoot] : [],
         });
-        sendJson(res, 200, buildDocPayload(activeRepo || repoRoot));
+        const materialize =
+          parsed.searchParams.get('materialize') === '1' ||
+          parsed.searchParams.get('materialize') === 'true';
+        sendJson(res, 200, buildDocPayload(activeRepo || repoRoot, { materialize }));
       } catch (err) {
         sendJson(res, err.statusCode || 500, { error: err.message });
       }

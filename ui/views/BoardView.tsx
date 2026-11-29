@@ -121,287 +121,86 @@ function getFeatureBoardColumn(feat: FeatureItem): BoardColId {
 
 function FeatureCard({
   feature,
-  screens,
-  openQuestionsMap,
-  gitEnabled,
-  isExpanded,
-  showRawMarkdown,
-  onToggleExpand,
+  hideModuleBadge = false,
   onOpenFeatureDetail,
-  onJumpToScreen,
 }: {
   feature: FeatureItem;
-  screens: ScreenItem[];
-  openQuestionsMap: ReadonlyMap<string, QuestionItem>;
-  gitEnabled: boolean;
-  isExpanded: boolean;
-  showRawMarkdown: boolean;
-  onToggleExpand: (id: string) => void;
+  hideModuleBadge?: boolean;
   onOpenFeatureDetail?: (featureId: string) => void;
-  onJumpToScreen?: (screenId: string) => void;
 }) {
   const st = STATE_META[feature.state];
   const planMeta = PLAN_META[feature.plan];
   const modColor = getModuleColor(feature.parent_id);
-  const origin = getNodeOriginMeta(feature, gitEnabled);
   const featSeq = feature.seq || feature.id;
-  const depLabels = feature.dep_seqs || feature.deps;
-  const screenIds = useMemo(
-    () => getFeatureScreenIds(feature, screens),
-    [feature, screens]
-  );
   const summary = useMemo(() => extractFeatureSummary(feature.rule), [feature.rule]);
-
-  const [showVerifyLog, setShowVerifyLog] = useState<boolean>(false);
-
-  const blockingQuestions = useMemo(
-    () =>
-      feature.blocking_questions.map((qid) => ({
-        id: qid,
-        ask: openQuestionsMap.get(qid)?.ask || '',
-      })),
-    [feature.blocking_questions, openQuestionsMap]
-  );
-
-  const fallbackVerifyLabel =
-    feature.state === 'question'
-      ? '待拍板解锁'
-      : feature.state === 'stale'
-        ? '需重跑'
-        : feature.plan !== 'active'
-          ? planMeta.short
-          : '待运行';
 
   return (
     <article
-      className={cn(
-        'group flex min-w-0 flex-col rounded-xl border bg-card text-xs transition-all',
-        isExpanded
-          ? 'border-info/55 shadow-xs'
-          : 'border-border hover:border-foreground/25'
-      )}
-      data-expanded={isExpanded ? 'true' : 'false'}
+      className="group min-w-0 rounded-xl border border-border bg-card transition-all hover:border-foreground/30 hover:shadow-2xs"
       data-feature-card={feature.id}
     >
-      {/* Clickable Card Header (Zero nested buttons: toggle <button> is first DOM button, S1 chips are z-10 siblings) */}
-      <div className="relative flex min-w-0 flex-col gap-1.5 p-3 has-[button[data-card-toggle]:focus-visible]:rounded-xl has-[button[data-card-toggle]:focus-visible]:ring-2 has-[button[data-card-toggle]:focus-visible]:ring-ring">
-        <button
-          aria-expanded={isExpanded}
-          className="order-2 flex min-w-0 cursor-pointer flex-col gap-1.5 text-left outline-none after:absolute after:inset-0 after:z-0 after:rounded-xl after:content-['']"
-          data-card-toggle={feature.id}
-          onClick={() => onToggleExpand(feature.id)}
-          type="button"
-        >
-          <span className="sr-only">{feature.id}</span>
+      <button
+        className="flex w-full min-w-0 cursor-pointer flex-col gap-1.5 rounded-xl p-3 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        data-card-toggle={feature.id}
+        onClick={() => onOpenFeatureDetail?.(feature.id)}
+        title={`点击查看 ${featSeq} 详细规格（ID: ${feature.id}）`}
+        type="button"
+      >
+        <span className="sr-only">{feature.id}</span>
 
-          {/* Row 2: status dot + 13.5px regular weight title */}
-          <div className="flex min-w-0 items-start gap-2">
-            <span
-              aria-hidden="true"
-              className={cn('mt-[6px] size-1.5 shrink-0 rounded-full', st.dotClass)}
-            />
-            <span
-              className={cn(
-                'min-w-0 flex-1 break-words font-normal text-[13.5px] text-foreground leading-snug',
-                feature.plan === 'cut' && 'line-through opacity-65'
-              )}
-            >
-              {feature.title}
-            </span>
-          </div>
-
-          {/* Row 3: 1-line goal summary when collapsed */}
-          {!isExpanded && (
-            <div
-              className={cn(
-                'line-clamp-1 pl-3.5 text-xs leading-relaxed',
-                summary ? 'text-muted-foreground' : 'text-muted-foreground/60'
-              )}
-            >
-              {summary || '（暂无需求摘要）'}
-            </div>
-          )}
-        </button>
-
-        {/* Row 1: Hierarchical seq + module title + <- seq + S1 jump chips + detail button + right status badge + ChevronDown */}
-        <div className="pointer-events-none order-1 flex min-w-0 flex-wrap items-center justify-between gap-1.5 text-xs">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span
-              className="font-mono font-semibold text-primary text-xs"
-              title={`序号 ${featSeq} · ID: ${feature.id}`}
-            >
+        {/* Row 1: Crisp hierarchical seq + optional quiet module label + minimal status */}
+        <div className="flex w-full min-w-0 items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+            <span className="shrink-0 font-mono font-semibold text-primary text-xs">
               {featSeq}
             </span>
 
-            {origin && origin.isNew && (
-              <span className="rounded bg-info/12 px-1.5 py-0.5 font-mono text-[10.5px] text-info-foreground leading-none">
-                本波新增
+            {!hideModuleBadge && (
+              <span className="inline-flex min-w-0 items-center gap-1 truncate text-[11px] text-muted-foreground">
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: modColor }}
+                />
+                <span className="truncate">
+                  {feature.parent_title || feature.parent_id}
+                </span>
               </span>
             )}
 
             {feature.plan !== 'active' && (
-              <Badge className="font-mono" size="sm" variant={planMeta.badgeVariant}>
+              <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground leading-none">
                 {planMeta.short}
-              </Badge>
-            )}
-
-            <span
-              className="inline-flex min-w-0 items-center gap-1 rounded-md bg-secondary px-1.5 py-0.5 text-[11px] text-muted-foreground"
-              title={`${feature.parent_seq ? `${feature.parent_seq}. ` : ''}${feature.parent_title} (${feature.parent_id})`}
-            >
-              <span
-                aria-hidden="true"
-                className="size-1.5 shrink-0 rounded-full"
-                style={{ backgroundColor: modColor }}
-              />
-              <span className="max-w-28 truncate">
-                {feature.parent_title || feature.parent_id}
-              </span>
-            </span>
-
-            {depLabels.length > 0 && (
-              <span
-                className="inline-flex items-center gap-0.5 truncate font-mono text-[11px] text-muted-foreground"
-                title={`前置依赖: ${depLabels.join(', ')}`}
-              >
-                ← {depLabels.slice(0, 2).join(', ')}
-                {depLabels.length > 2 ? ` +${depLabels.length - 2}` : ''}
               </span>
             )}
-
-            {screenIds.map((sid) => (
-              <button
-                aria-label={`跳转预览界面 ${sid}`}
-                className="pointer-events-auto relative z-10 inline-flex cursor-pointer items-center gap-0.5 rounded-md border bg-background px-1.5 py-0.5 font-mono text-[11px] text-info-foreground transition-colors hover:border-info hover:bg-info/12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                key={sid}
-                onClick={() => onJumpToScreen?.(sid)}
-                title={`点击跳转至界面 ${sid} 原型预览`}
-                type="button"
-              >
-                <Monitor className="size-2.5 shrink-0 text-info" />
-                {sid}
-              </button>
-            ))}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
-            {onOpenFeatureDetail && (
-              <button
-                aria-label={`查看 ${featSeq} 详细规格`}
-                className="pointer-events-auto relative z-10 cursor-pointer rounded border border-transparent px-1.5 py-0.5 text-[11px] text-muted-foreground transition hover:border-border hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                onClick={() => onOpenFeatureDetail(feature.id)}
-                title="弹窗展开完整详细规格与划选批注"
-                type="button"
-              >
-                详细
-              </button>
-            )}
-            <Badge className="shrink-0" size="sm" variant={st.badgeVariant}>
-              {st.short}
-            </Badge>
-            <ChevronDown
+          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
+            <span
               aria-hidden="true"
-              className={cn(
-                'size-4 shrink-0 text-muted-foreground transition-transform duration-150',
-                isExpanded && 'rotate-180'
-              )}
+              className={cn('size-1.5 rounded-full', st.dotClass)}
             />
-          </div>
+            <span>{st.short}</span>
+          </span>
         </div>
-      </div>
 
-      {/* Inline Expanded Markdown Mini-Doc (Zero Side Drawer!) */}
-      {isExpanded && (
+        {/* Row 2: Crisp title */}
         <div
-          className="flex min-w-0 flex-col gap-2.5 border-t px-3 pb-3 pt-2.5 text-xs"
-          data-feature-expanded={feature.id}
+          className={cn(
+            'line-clamp-2 break-words font-normal text-[13.5px] text-foreground leading-snug transition group-hover:text-primary',
+            feature.plan === 'cut' && 'line-through opacity-65'
+          )}
         >
-          {/* 1. Lightweight inline notices: blocking_questions / waiting_on / stale_reason */}
-          {blockingQuestions.length > 0 && (
-            <div className="flex flex-col gap-1 rounded-lg border border-warning/45 bg-warning/10 px-3 py-2 text-warning-foreground break-words">
-              {blockingQuestions.map((q) => (
-                <div key={q.id}>
-                  <span className="font-mono font-semibold">[{q.id} 待拍板]</span>{' '}
-                  {q.ask || '存在未决拍板问题，请在对话中确认'}
-                </div>
-              ))}
-            </div>
-          )}
-
-          {feature.state === 'waiting' && feature.waiting_on.length > 0 && (
-            <div className="rounded-lg border bg-muted/40 px-3 py-2 text-muted-foreground break-words">
-              等待前置落地：<span className="font-mono text-foreground">{feature.waiting_on.join(', ')}</span>
-            </div>
-          )}
-
-          {feature.stale_reason && (
-            <div className="rounded-lg border border-warning/45 bg-warning/10 px-3 py-2 text-warning-foreground break-words">
-              需重验原因：{feature.stale_reason}
-            </div>
-          )}
-
-          {/* 2. Safe React JSX Markdown Mini-Doc or Raw Markdown View */}
-          {showRawMarkdown ? (
-            <pre className="m-0 overflow-x-auto rounded-lg border bg-background/65 px-3 py-2.5 font-mono text-xs text-muted-foreground leading-relaxed whitespace-pre-wrap break-words">
-              {feature.rule || '（未填写需求与验收说明）'}
-            </pre>
-          ) : (
-            <div className="rounded-lg border bg-background/65 px-3 py-2.5 text-muted-foreground leading-relaxed">
-              <FeatureMarkdown text={feature.rule} />
-            </div>
-          )}
-
-          {/* 3. Single-Line Verification Contract Footer */}
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 pt-0.5 font-mono text-[11.5px] text-muted-foreground">
-            <span
-              className="min-w-0 flex-1 truncate"
-              title={feature.verify_cmd || undefined}
-            >
-              {feature.verify_cmd
-                ? `$ ${feature.verify_cmd}`
-                : feature.plan === 'active'
-                  ? '（未配置验收命令）'
-                  : '（非本波必做，暂免验收命令）'}
-            </span>
-
-            {feature.last_verify ? (
-              <div className="flex shrink-0 items-center gap-1.5">
-                <span
-                  className={cn(
-                    feature.last_verify.passed
-                      ? 'text-success-foreground'
-                      : 'text-destructive-foreground'
-                  )}
-                >
-                  {feature.last_verify.passed
-                    ? `✓ ${feature.last_verify.duration_ms}ms`
-                    : `✗ 退出码 ${feature.last_verify.exit_code}`}
-                </span>
-                {!feature.last_verify.passed && feature.last_verify.output_excerpt && (
-                  <button
-                    className="cursor-pointer rounded border bg-muted/60 px-1.5 py-0.5 font-sans text-[11px] text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    onClick={() => setShowVerifyLog((v) => !v)}
-                    type="button"
-                  >
-                    {showVerifyLog ? '收起日志' : '日志摘要'}
-                  </button>
-                )}
-              </div>
-            ) : (
-              <span className="shrink-0">{fallbackVerifyLabel}</span>
-            )}
-          </div>
-
-          {showVerifyLog &&
-            feature.last_verify &&
-            !feature.last_verify.passed &&
-            feature.last_verify.output_excerpt && (
-              <pre className="m-0 max-h-40 overflow-auto rounded-lg border bg-background p-2.5 font-mono text-[11px] text-foreground leading-relaxed whitespace-pre-wrap break-words">
-                {feature.last_verify.output_excerpt}
-              </pre>
-            )}
+          {feature.title}
         </div>
-      )}
+
+        {/* Row 3: Concise 1-line summary */}
+        {summary && (
+          <div className="line-clamp-1 text-muted-foreground text-xs leading-relaxed">
+            {summary}
+          </div>
+        )}
+      </button>
     </article>
   );
 }
@@ -985,36 +784,6 @@ export function BoardView({
               )}
               {showGreen ? `折叠已落地 (${greenCount})` : `展开已落地 (${greenCount})`}
             </Button>
-
-            {planFilteredFeatures.length > 0 && (
-              <Button
-                aria-pressed={allCardsExpanded}
-                data-action="toggle-expand-all"
-                onClick={handleToggleExpandAll}
-                size="xs"
-                variant={allCardsExpanded ? 'secondary' : 'outline'}
-              >
-                {allCardsExpanded ? (
-                  <ChevronsDownUp className="size-3.5" />
-                ) : (
-                  <ChevronsUpDown className="size-3.5" />
-                )}
-                {allCardsExpanded ? '全部收起' : '全部展开'}
-              </Button>
-            )}
-
-            {anyCardExpanded && (
-              <Button
-                aria-pressed={showRawMarkdown}
-                onClick={() => setShowRawMarkdown((v) => !v)}
-                size="xs"
-                title="在渲染视图与 Markdown 原文之间切换"
-                variant={showRawMarkdown ? 'secondary' : 'outline'}
-              >
-                <Code2 className="size-3.5" />
-                {showRawMarkdown ? '渲染视图' : 'Markdown 原文'}
-              </Button>
-            )}
           </div>
 
           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -1160,15 +929,8 @@ export function BoardView({
                           items.map((feat) => (
                             <FeatureCard
                               feature={feat}
-                              gitEnabled={gitEnabled}
-                              isExpanded={expandedFeatureIds.has(feat.id)}
                               key={feat.id}
-                              onJumpToScreen={onJumpToScreen}
                               onOpenFeatureDetail={onOpenFeatureDetail}
-                              onToggleExpand={handleToggleCardExpand}
-                              openQuestionsMap={openQuestionsMap}
-                              screens={screens}
-                              showRawMarkdown={showRawMarkdown}
                             />
                           ))
                         )}
@@ -1365,15 +1127,9 @@ export function BoardView({
                                 {cellItems.map((feat) => (
                                   <FeatureCard
                                     feature={feat}
-                                    gitEnabled={gitEnabled}
-                                    isExpanded={expandedFeatureIds.has(feat.id)}
+                                    hideModuleBadge
                                     key={feat.id}
-                                    onJumpToScreen={onJumpToScreen}
                                     onOpenFeatureDetail={onOpenFeatureDetail}
-                                    onToggleExpand={handleToggleCardExpand}
-                                    openQuestionsMap={openQuestionsMap}
-                                    screens={screens}
-                                    showRawMarkdown={showRawMarkdown}
                                   />
                                 ))}
                               </div>
@@ -1505,15 +1261,9 @@ export function BoardView({
                       {modVisible.map((feat) => (
                         <FeatureCard
                           feature={feat}
-                          gitEnabled={gitEnabled}
-                          isExpanded={expandedFeatureIds.has(feat.id)}
+                          hideModuleBadge
                           key={feat.id}
-                          onJumpToScreen={onJumpToScreen}
                           onOpenFeatureDetail={onOpenFeatureDetail}
-                          onToggleExpand={handleToggleCardExpand}
-                          openQuestionsMap={openQuestionsMap}
-                          screens={screens}
-                          showRawMarkdown={showRawMarkdown}
                         />
                       ))}
 
@@ -1589,15 +1339,8 @@ export function BoardView({
                         items.map((feat) => (
                           <FeatureCard
                             feature={feat}
-                            gitEnabled={gitEnabled}
-                            isExpanded={expandedFeatureIds.has(feat.id)}
                             key={feat.id}
-                            onJumpToScreen={onJumpToScreen}
                             onOpenFeatureDetail={onOpenFeatureDetail}
-                            onToggleExpand={handleToggleCardExpand}
-                            openQuestionsMap={openQuestionsMap}
-                            screens={screens}
-                            showRawMarkdown={showRawMarkdown}
                           />
                         ))
                       )}

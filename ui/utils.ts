@@ -718,51 +718,70 @@ export function compileClientPrdMarkdown(project: ProjectState): string {
   return lines.join('\n').trimEnd() + '\n';
 }
 
+export function toVsCodeFileUri(absPath: string, hostWorkspaceUri?: string): string {
+  const norm = absPath.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (norm.startsWith('file://')) return norm;
+
+  // Match host's exact workspaceUri prefix encoding if inside workspace
+  if (hostWorkspaceUri && hostWorkspaceUri.startsWith('file://')) {
+    try {
+      const decodedWs = decodeURIComponent(hostWorkspaceUri.replace(/^file:\/\/\/?/, ''))
+        .replace(/\\/g, '/')
+        .replace(/\/+$/, '');
+      if (decodedWs && norm.toLowerCase().startsWith(`${decodedWs.toLowerCase()}/`)) {
+        const rel = norm.slice(decodedWs.length + 1);
+        const encodedRel = rel
+          .split('/')
+          .map((seg) => encodeURIComponent(seg))
+          .join('/');
+        return `${hostWorkspaceUri.replace(/\/+$/, '')}/${encodedRel}`;
+      }
+    } catch {
+      // fall through to standard file:/// encoding
+    }
+  }
+
+  const driveMatch = /^([A-Za-z]):\/(.*)$/.exec(norm);
+  if (driveMatch) {
+    const drive = driveMatch[1].toLowerCase();
+    const rest = driveMatch[2]
+      .split('/')
+      .map((seg) => encodeURIComponent(seg))
+      .join('/');
+    return `file:///${drive}%3A/${rest}`;
+  }
+  const clean = norm.replace(/^\/+/, '');
+  return `file:///${clean.split('/').map((seg) => encodeURIComponent(seg)).join('/')}`;
+}
+
 export async function submitWorkbenchComment(params: {
   project: ProjectState;
   targetId?: string;
   sectionRef: string;
   selection: string;
   comment: string;
-  sendDirectToChat?: boolean;
   selectedRepo?: string;
   workspaceUri?: string;
-}): Promise<{ savedToDb: boolean; attachedToHost: boolean; sentToAgent: boolean }> {
+}): Promise<{ savedToDb: boolean; attachedToHost: boolean; prdFileUri: string }> {
   const {
     project,
     targetId = '',
     sectionRef,
     selection,
     comment,
-    sendDirectToChat = false,
     selectedRepo,
     workspaceUri,
   } = params;
 
   const cleanComment = comment.trim() || '请审阅并调整此处规格';
   const cleanQuote = selection.trim();
-  const prdUri = `${project.repo_root.replace(/\\/g, '/').replace(/\/+$/, '')}/.spec/PRD.md`;
+  const prdAbsPath = `${project.repo_root.replace(/\\/g, '/').replace(/\/+$/, '')}/.spec/PRD.md`;
+  const prdFileUri = toVsCodeFileUri(prdAbsPath, workspaceUri);
 
-  let attachedToHost = false;
-  let sentToAgent = false;
   let savedToDb = false;
+  let attachedToHost = false;
 
-  // 1. Official Antigravity Desktop Sidecar review comment attachment (chips onto next chat prompt)
-  if (!sendDirectToChat && window.sidecar?.ui?.addArtifactComment) {
-    try {
-      window.sidecar.ui.addArtifactComment({
-        uri: prdUri,
-        pageTitle: `${sectionRef} · Spec 1.2 PRD`,
-        selection: cleanQuote,
-        comment: cleanComment,
-      });
-      attachedToHost = true;
-    } catch {
-      // ignore if host declines
-    }
-  }
-
-  // 2. Persist into SQLite `review_comments` via `/api/comments` (host-agnostic source of truth!)
+  // 1. Persist to SQLite `review_comments` FIRST so `.spec/PRD.md` is guaranteed materialized on disk!
   try {
     const searchParams = new URLSearchParams(window.location.search);
     const convId =
@@ -788,28 +807,30 @@ export async function submitWorkbenchComment(params: {
     savedToDb = false;
   }
 
-  // 3. Optional direct send into active AGY conversation (`window.sidecar.agent.sendMessage`)
-  const formattedQuoteMsg = cleanQuote
-    ? `针对 PRD「${sectionRef}」的批注：\n> ${cleanQuote}\n\n修改意见：${cleanComment}`
-    : `针对 PRD「${sectionRef}」的修改意见：${cleanComment}`;
-
-  if (sendDirectToChat && window.sidecar?.agent?.sendMessage) {
+  // 2. Attach pending review comment chip above Antigravity chat composer input box
+  //    (NEVER call agent.sendMessage — waits for the user's own next message!)
+  if (window.sidecar?.ui?.addArtifactComment) {
     try {
-      await window.sidecar.agent.sendMessage(
-        formattedQuoteMsg,
-        window.sidecar.conversationId
-      );
-      sentToAgent = true;
+      window.sidecar.ui.addArtifactComment({
+        uri: prdFileUri,
+        pageTitle: `${sectionRef} · PRD.md`,
+        selection: cleanQuote || sectionRef,
+        comment: cleanComment,
+      });
+      attachedToHost = true;
     } catch {
-      sentToAgent = false;
+      attachedToHost = false;
     }
   }
 
-  if (!attachedToHost && !sentToAgent) {
+  if (!attachedToHost) {
+    const formattedQuoteMsg = cleanQuote
+      ? `针对 PRD「${sectionRef}」的批注：\n> ${cleanQuote}\n\n修改意见：${cleanComment}`
+      : `针对 PRD「${sectionRef}」的修改意见：${cleanComment}`;
     await copyTextSafe(formattedQuoteMsg);
   }
 
-  return { savedToDb, attachedToHost, sentToAgent };
+  return { savedToDb, attachedToHost, prdFileUri };
 }
 
 export async function mutateWorkbenchCommentStatus(params: {

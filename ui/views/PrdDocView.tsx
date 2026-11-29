@@ -19,7 +19,9 @@ import {
   mutateWorkbenchCommentStatus,
   PLAN_META,
   resolveProjectScreens,
+  sidecarFetch,
   STATE_META,
+  toVsCodeFileUri,
 } from '../utils';
 
 export interface PrdDocViewExtraProps extends ViewProps {
@@ -362,6 +364,32 @@ export function PrdDocView({
             </h1>
 
             <div className="flex shrink-0 items-center gap-2 text-xs">
+              {window.sidecar?.ui?.toggleAuxPane && (
+                <button
+                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-border px-2.5 text-muted-foreground transition hover:bg-accent hover:text-foreground"
+                  onClick={async () => {
+                    try {
+                      const params = new URLSearchParams();
+                      params.set('materialize', '1');
+                      if (selectedRepo) params.set('repo', selectedRepo);
+                      if (workspaceUri) params.set('workspace', workspaceUri);
+                      await sidecarFetch(`/api/doc?${params.toString()}`, { method: 'GET' });
+                    } catch {
+                      // ignore
+                    }
+                    const prdAbs = `${project.repo_root.replace(/\\/g, '/').replace(/\/+$/, '')}/.spec/PRD.md`;
+                    window.sidecar?.ui?.toggleAuxPane?.({
+                      tabType: 'fileView',
+                      uri: toVsCodeFileUri(prdAbs, workspaceUri),
+                    });
+                  }}
+                  title="在 AGY 原生文档视图中打开 .spec/PRD.md（支持原生划选 Quote / Comment）"
+                  type="button"
+                >
+                  <ExternalLink className="size-3" />
+                  <span>原生文档视图</span>
+                </button>
+              )}
               <button
                 className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-border px-2.5 text-muted-foreground transition hover:bg-accent hover:text-foreground"
                 onClick={() => void handleCopyPrd()}
