@@ -28,6 +28,7 @@
   "scripts": {
     "dev:ui": "vite",
     "build:ui": "vite build",
+    "package:release": "node scripts/package-release.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --no-warnings=ExperimentalWarning --test tests/spec.test.mjs"
   },

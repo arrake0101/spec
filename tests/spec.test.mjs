@@ -2442,8 +2442,15 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
     assert.equal(helpRes.status, 0);
     assert.match(helpRes.stdout, /--doc/);
 
-    const readmeMd = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'README.md'), 'utf8');
-    for (const docText of [SKILL_MD, readmeMd]) {
+    const readmeEn = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'README.md'), 'utf8');
+    const readmeZh = fs.readFileSync(
+      path.resolve(import.meta.dirname, '..', 'README.zh-CN.md'),
+      'utf8'
+    );
+    assert.match(readmeEn, /Core Design/);
+    assert.match(readmeEn, /Acceptance Rules/);
+    assert.match(readmeEn, /\.spec\/prototypes\/\*\.html/);
+    for (const docText of [SKILL_MD, readmeZh]) {
       assert.match(docText, /设计思路/);
       assert.match(docText, /验收规则/);
       assert.match(docText, /Mobbin \+ Figma → 缺 Figma 用 Mobbin \+ HTML → 缺 Mobbin 直出 HTML/);

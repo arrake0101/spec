@@ -1,0 +1,316 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build & publish (e.g. v1.2.3)"
+        required: true
+        default: "v1.2.3"
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    name: Verify & Build UI Assets
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag & version
+        id: meta
+        shell: bash
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          if [[ "$VERSION" == *"-"* ]]; then
+            IS_PRE="true"
+          else
+            IS_PRE="false"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${IS_PRE}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.15.0"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck & build workbench UI
+        run: |
+          npm run typecheck
+          npm run build:ui
+
+      - name: Upload verified dist-ui bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-ui
+          path: dist-ui/
+          if-no-files-found: error
+
+  package:
+    name: Package (${{ matrix.label }})
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: windows-x64 & windows-arm64
+            os: windows-latest
+            targets: windows-x64,windows-arm64
+            smoke_target: windows-x64
+          - label: darwin-arm64 & darwin-x64
+            os: macos-latest
+            targets: darwin-arm64,darwin-x64
+            smoke_target: darwin-arm64
+          - label: linux-x64, linux-arm64 & universal
+            os: ubuntu-latest
+            targets: linux-x64,linux-arm64,universal
+            smoke_target: linux-x64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.15.0"
+
+      - name: Download verified dist-ui bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-ui
+          path: dist-ui/
+
+      - name: Build standalone release archives (${{ matrix.targets }})
+        shell: bash
+        run: |
+          node scripts/package-release.mjs \
+            --target "${{ matrix.targets }}" \
+            --version "${{ needs.prepare.outputs.version }}" \
+            --out-dir dist-release
+
+      - name: Native smoke test on ${{ matrix.os }} (${{ matrix.smoke_target }})
+        shell: bash
+        env:
+          VER: ${{ needs.prepare.outputs.version }}
+          SMOKE: ${{ matrix.smoke_target }}
+        run: |
+          set -euo pipefail
+          SMOKE_DIR="$(mktemp -d)"
+          WORK_DIR="$(mktemp -d)"
+          if [[ "$SMOKE" == windows-* ]]; then
+            powershell -NoProfile -Command "Expand-Archive -LiteralPath 'dist-release/spec_${VER}_windows_x64.zip' -DestinationPath '$SMOKE_DIR' -Force"
+            cmd.exe //c "$SMOKE_DIR\\spec.cmd --version"
+            cmd.exe //c "$SMOKE_DIR\\spec.cmd init --no-git --dir $WORK_DIR --json"
+          else
+            SUFFIX="${SMOKE//-/_}"
+            tar -xzf "dist-release/spec_${VER}_${SUFFIX}.tar.gz" -C "$SMOKE_DIR"
+            "$SMOKE_DIR/bin/spec" --version
+            "$SMOKE_DIR/bin/spec" init --no-git --dir "$WORK_DIR" --json
+          fi
+
+      - name: Upload platform archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ runner.os }}
+          path: |
+            dist-release/*.zip
+            dist-release/*.tar.gz
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [prepare, package]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.15.0"
+
+      - name: Download all platform archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-flat
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt & package manager manifests
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          (
+            cd release-flat
+            rm -f SHA256SUMS.txt
+            sha256sum $(ls -1 | sort) > SHA256SUMS.txt
+          )
+          node scripts/generate-pm-manifests.mjs \
+            --version "${VERSION}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --shasums release-flat/SHA256SUMS.txt \
+            --out-dir pm-manifests
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          IS_PRE: ${{ needs.prepare.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<EOF
+          ## spec v${VERSION}
+
+          ### Package Manager Installation / 包管理器一键安装
+
+          **Windows (Scoop)**
+          \`\`\`powershell
+          scoop bucket add arrake https://github.com/arrake0101/scoop-bucket
+          scoop install arrake/spec
+          \`\`\`
+
+          **macOS & Linux (Homebrew Tap)**
+          \`\`\`bash
+          brew tap arrake0101/tap
+          brew install arrake0101/tap/spec
+          \`\`\`
+
+          **Sync AI Agent Skills & Antigravity Native Sidecar Plugin**
+          \`\`\`bash
+          spec skill install --global all
+          \`\`\`
+
+          ### Standalone Release Archives / 跨平台免环境独立发行包
+          | Platform | Archive | Notes |
+          | :--- | :--- | :--- |
+          | Windows x64 | \`spec_${VERSION}_windows_x64.zip\` | Self-contained (includes Node 22 runtime) |
+          | Windows ARM64 | \`spec_${VERSION}_windows_arm64.zip\` | Self-contained (includes Node 22 runtime) |
+          | macOS Apple Silicon | \`spec_${VERSION}_darwin_arm64.tar.gz\` | Self-contained (M1–M4) |
+          | macOS Intel | \`spec_${VERSION}_darwin_x64.tar.gz\` | Self-contained (x86_64) |
+          | Linux x64 | \`spec_${VERSION}_linux_x64.tar.gz\` | Self-contained (x86_64) |
+          | Linux ARM64 | \`spec_${VERSION}_linux_arm64.tar.gz\` | Self-contained (aarch64) |
+          | Universal (Node >= 22.5) | \`spec_${VERSION}_universal.tar.gz\` | Lightweight archive using system Node |
+          | Checksums | \`SHA256SUMS.txt\` | SHA-256 digests for all archives |
+          EOF
+
+          FLAGS=()
+          if [ "$IS_PRE" = "true" ]; then
+            FLAGS+=(--prerelease)
+          else
+            FLAGS+=(--latest)
+          fi
+
+          if gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-flat/* --clobber --repo "${GITHUB_REPOSITORY}"
+            gh release edit "$TAG" --title "spec ${TAG}" --notes-file release-notes.md --draft=false --repo "${GITHUB_REPOSITORY}"
+          else
+            gh release create "$TAG" release-flat/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --target "${GITHUB_SHA}" \
+              --title "spec ${TAG}" \
+              --notes-file release-notes.md \
+              "${FLAGS[@]}"
+          fi
+
+      - name: Upload generated Scoop & Homebrew manifests artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-manager-manifests
+          path: pm-manifests/*
+          if-no-files-found: error
+
+  sync-package-managers:
+    name: Sync Scoop Bucket & Homebrew Tap
+    needs: [prepare, publish-release]
+    if: needs.prepare.outputs.is_prerelease == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download generated Scoop & Homebrew manifests
+        uses: actions/download-artifact@v4
+        with:
+          name: package-manager-manifests
+          path: pm-manifests
+
+      - name: Push updates to arrake0101/scoop-bucket & arrake0101/homebrew-tap
+        shell: bash
+        env:
+          PKG_TOKEN: ${{ secrets.PACKAGE_MANAGER_TOKEN }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SCOOP_REPO: "arrake0101/scoop-bucket"
+          TAP_REPO: "arrake0101/homebrew-tap"
+        run: |
+          set -euo pipefail
+          {
+            echo "### Generated Package Manager Manifests (v${VERSION})"
+            echo ""
+            echo "#### \`bucket/spec.json\` (${SCOOP_REPO})"
+            echo '```json'
+            cat pm-manifests/spec.json
+            echo '```'
+            echo ""
+            echo "#### \`Formula/spec.rb\` (${TAP_REPO})"
+            echo '```ruby'
+            cat pm-manifests/spec.rb
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -z "${PKG_TOKEN:-}" ]; then
+            echo "::notice::PACKAGE_MANAGER_TOKEN is not configured; manifests written to Job Summary (or synced via downstream cron workflows)."
+            exit 0
+          fi
+
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # 1. Sync Scoop Bucket (arrake0101/scoop-bucket -> bucket/spec.json)
+          if git clone "https://x-access-token:${PKG_TOKEN}@github.com/${SCOOP_REPO}.git" scoop-repo 2>/dev/null; then
+            mkdir -p scoop-repo/bucket
+            cp -f pm-manifests/spec.json scoop-repo/bucket/spec.json
+            (
+              cd scoop-repo
+              git add bucket/spec.json
+              if ! git diff --cached --quiet; then
+                git commit -m "spec: update to v${VERSION}"
+                git pull --rebase origin HEAD
+                git push
+              fi
+            )
+          fi
+
+          # 2. Sync Homebrew Tap (arrake0101/homebrew-tap -> Formula/spec.rb)
+          if git clone "https://x-access-token:${PKG_TOKEN}@github.com/${TAP_REPO}.git" tap-repo 2>/dev/null; then
+            mkdir -p tap-repo/Formula
+            cp -f pm-manifests/spec.rb tap-repo/Formula/spec.rb
+            (
+              cd tap-repo
+              git add Formula/spec.rb
+              if ! git diff --cached --quiet; then
+                git commit -m "chore(formula): bump spec to ${VERSION}"
+                git pull --rebase origin HEAD
+                git push
+              fi
+            )
+          fi

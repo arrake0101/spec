@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Typecheck, Build UI & Unit Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.15.0"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck workbench UI
+        run: npm run typecheck
+
+      - name: Build workbench UI
+        run: npm run build:ui
+
+      - name: Run unit & CLI test suite
+        if: matrix.os == 'ubuntu-latest'
+        run: npm test
+
+      - name: Smoke-test CLI on ${{ matrix.os }}
+        shell: bash
+        run: |
+          node bin/spec.mjs --version
+          TMP_SMOKE="$(mktemp -d)"
+          node bin/spec.mjs init --no-git --dir "$TMP_SMOKE" --json
+          node bin/spec.mjs status --dir "$TMP_SMOKE" --json

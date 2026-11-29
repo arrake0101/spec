@@ -1,258 +1,320 @@
-# spec — 面向 AI Agent 协作的 SQLite 产品图谱与五视图工作台
-
-`spec` 是一套专为 AI 编码代理（Antigravity、Claude Code、Codex、pi 等）与开发者协同设计的**轻量级需求与验收状态机（Specification-Driven Development）**。
-
-它将易腐烂的长篇文本 PRD 收敛为**脱水后的四大 SQLite 图谱板块**（彻底剔除源码物理路径清单与底层 SQL DDL 表结构），自动派生人类易读的 `1 -> 1.1` 层级序号并实时反向生成 `.spec/PRD.md`，配合**五视图可视化工作台**、**离线 HTML 多变体原型沙箱**、**`spec ui-check` 多视口零溢出校验**与**同命令去重验收**，让“需求对齐 → 原型预览 → 编码实现 → 回归归档”形成确定性闭环。
-
----
-
-## 工作台预览
-
-### 1. 推进看板与点击查看详细规格
-
-看板卡片表面仅保留**「层级序号 + 标题 + 一句话摘要」**，避免大段规则挤占视线；点击任意卡片即可弹出完整三段式结构化规格说明、上下游依赖跳转胶囊与可执行验收命令。
-
-![推进看板](./docs/screenshots/01-board.png)
-
-![需求详细规格弹窗](./docs/screenshots/02-feature-detail.png)
-
-### 2. SQLite 反向生成的无框结构化需求文档
-
-引擎在每次状态变更时自动从 `.spec/state.db` 反向编译出 `.spec/PRD.md`。工作台内提供常驻目录检索与章节按需展开；在 Antigravity 桌面端还可一键切入**「原生文档视图」**直接划选引用。
-
-![无框结构化需求文档](./docs/screenshots/03-prd-doc.png)
-
-### 3. 自动分层依赖拓扑（DAG）与模块大纲树
-
-基于 Dagre + ReactFlow 自动计算有向无环依赖层级，直观呈现阻塞链路、待重验（`stale`）向下游传播范围，并支持按模块或界面一键导出/Fork 子树契约包。
-
-![依赖拓扑视图](./docs/screenshots/04-topology-dag.png)
-
-### 4. 正交界面多变体预览与业务状态流转
-
-解耦能力模块（`Modules`）与用户界面（`Screens`），内置离线 `.spec/tokens.css` 沙箱支持桌面/窄栏/移动多视口及 A/B 原型变体切换，自动生成 `Screen × Feature` 覆盖矩阵与业务状态闭环检查。
-
-![界面多变体预览与流转](./docs/screenshots/05-screens-flows.png)
-
-### 5. 迭代记录与关键方案确认
-
-以无框流式时间线串联关键架构/UI 方案确认结论与每次版本提交关联的需求演进轨迹。
-
-![迭代记录视图](./docs/screenshots/06-history-timeline.png)
+<div align="center">
+  <img src="./plugins/antigravity/assets/logo.svg" alt="spec logo" width="84" height="84" />
+  <h1>spec</h1>
+  <p><strong>Executable Spec Workflow, CLI &amp; Visual Workbench for AI Coding Agents</strong></p>
+  <p>
+    Define scope, UI prototypes &amp; acceptance rules · Gate premature coding · Verify every feature · Built for Antigravity, Claude Code, Codex &amp; pi
+  </p>
+  <p>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-2563eb.svg" alt="MIT License" /></a>
+    <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-0d9488" alt="Cross-Platform" />
+    <a href="https://github.com/arrake0101/scoop-bucket"><img src="https://img.shields.io/badge/Scoop-arrake%2Fspec-475569" alt="Scoop" /></a>
+    <a href="https://github.com/arrake0101/homebrew-tap"><img src="https://img.shields.io/badge/Homebrew-arrake0101%2Ftap%2Fspec-d97706" alt="Homebrew" /></a>
+  </p>
+  <p>
+    <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a>
+  </p>
+</div>
 
 ---
 
-## 核心特性
+`spec` is a lightweight CLI and local visual workbench designed **to be operated by your AI coding agent** while you stay in control of product decisions. Instead of maintaining sprawling Markdown PRDs that drift out of sync, you talk to your agent in natural language while `spec` enforces **scope & prototype alignment before coding**, **live visual tracking**, and **automated verification before commit**.
 
-```mermaid
-flowchart LR
-  CLI["spec CLI\n(spec apply / verify / ui-check)"] --> DB[(".spec/state.db\nSQLite 严格图谱")]
-  DB --> SNAP[".spec/snapshot.json\nGit 友好快照"]
-  DB --> PRD[".spec/PRD.md\n反向编译需求文档"]
-  DB --> UI["五视图工作台\n(spec ui / Antigravity Sidecar)"]
-  PROTO[".spec/tokens.css +\n.spec/prototypes/**"] --> UI
+## Table of Contents
+
+- [Installation](#installation)
+  - [Windows via Scoop (Recommended)](#windows-via-scoop-recommended)
+  - [macOS and Linux via Homebrew Tap (Recommended)](#macos-and-linux-via-homebrew-tap-recommended)
+  - [Prebuilt Standalone Archives](#prebuilt-standalone-archives)
+  - [Build from Source](#build-from-source)
+- [Quick Start: Connect and Use with Your AI Agent](#quick-start-connect-and-use-with-your-ai-agent)
+  - [1. Wire Up Your AI Coding Agent](#1-wire-up-your-ai-coding-agent)
+  - [2. Prompt Your Agent in Natural Language](#2-prompt-your-agent-in-natural-language)
+  - [3. Review and Steer in the Visual Workbench](#3-review-and-steer-in-the-visual-workbench)
+- [Workbench Visual Tour](#workbench-visual-tour)
+  - [1. Kanban Board and Click-for-Detail Specification Modal](#1-kanban-board-and-click-for-detail-specification-modal)
+  - [2. Reverse-Compiled Borderless PRD Document](#2-reverse-compiled-borderless-prd-document)
+  - [3. Auto-Layered Dependency DAG and Outline Tree](#3-auto-layered-dependency-dag-and-outline-tree)
+  - [4. Multi-Variant UI Prototype Sandbox and Stateful Flows](#4-multi-variant-ui-prototype-sandbox-and-stateful-flows)
+  - [5. Iteration History and Architectural Decisions](#5-iteration-history-and-architectural-decisions)
+- [How It Works](#how-it-works)
+- [Agent CLI and Schema Reference](#agent-cli-and-schema-reference)
+- [Repository Layout and Release Automation](#repository-layout-and-release-automation)
+- [License](#license)
+
+---
+
+## Installation
+
+`spec` ships **self-contained cross-platform archives bundling the official Node 22 LTS runtime**, requiring zero pre-installed Node.js or native C++ toolchains.
+
+### Windows via Scoop (Recommended)
+
+```powershell
+# 1. Add the bucket
+scoop bucket add arrake https://github.com/arrake0101/scoop-bucket
+
+# 2. Install spec (auto-selects x64 or ARM64)
+scoop install arrake/spec
+
+# Upgrade anytime
+scoop update spec
 ```
 
-- **脱水四块产品图谱**：
-  1. **产品总纲（Charter）**：一句话目标 `goal`、产品形态 `form`（`cli | web | desktop` + 技术栈/UI 基调说明）与明确不做红线 `non_goals`。
-  2. **能力模块与正交界面（`Modules × Screens → Features`）**：模块聚焦纯业务/技术职责，界面跨模块聚合多项功能并绑定 Figma 与本地原型；引擎自动派生模块 `1 / 2 / 3`、需求 `1.1 / 2.1`、界面 `S1 / S2` 序号。
-  3. **业务状态闭环（Flows，按需）**：自动检测非终态死胡同（`dead_end`）、孤岛状态（`island`）、死循环陷阱（`sink_trap_cycle`）与无功能承接边（`unbacked_edge`）。
-  4. **关键方案决策（Questions）**：存在未决问题时自动挂起业务源码写入（`can_code = false`），同时放行 `.spec/tokens.css` 与 `.spec/prototypes/**` 供原型先行对齐。
-- **UI 原型先行级联与离线视觉令牌**：涉及界面时按 **`Mobbin + Figma → 缺 Figma 用 Mobbin + HTML → 缺 Mobbin 直出 HTML`** 级联执行，所有界面先落盘本地 `.spec/tokens.css` 与 `.spec/prototypes/*.html`（零远程 CDN）对齐后再编码；每项需求通过 `--doc` 沉淀「首行摘要 + 业务场景与设计思路 + 确定性验收规则」详细规格（上限 8000 字符），严禁堆砌 SQL DDL 或源码路径清单。
-- **验证命令自动去重与 `stale` 传播**：`spec verify` 在单轮执行中自动合并相同的 `verify_cmd`（只跑一次共享结果）；上游需求修订后自动将自身及下游依赖标记为 `stale`（需重验）。
-- **`spec ui-check` 多视口自动化巡检**：在 `1280x800`、`720x800`、`390x844` 视口下使用无头浏览器检测横向滚动溢出、控制台报错、断链资源、文本对比度与兄弟元素重叠。
-- **跨项目子树导出与 Fork**：支持按模块或界面导出纯净 `.spec-pack.json`（自动剥离外部依赖与历史验证状态），通过 `--prefix` 前缀映射一键植入新项目。
+### macOS and Linux via Homebrew Tap (Recommended)
+
+```bash
+# 1. Tap the repository
+brew tap arrake0101/tap
+
+# 2. Install spec (supports macOS Apple Silicon / Intel & Linux x64 / ARM64)
+brew install arrake0101/tap/spec
+
+# Upgrade anytime
+brew upgrade spec
+```
+
+### Prebuilt Standalone Archives
+
+Download the archive for your platform from [GitHub Releases](../../releases) (verified via `SHA256SUMS.txt`), extract it, and add it to your `PATH`:
+
+| Platform & Arch | Release Asset | Notes |
+| :--- | :--- | :--- |
+| Windows x64 | `spec_<version>_windows_x64.zip` | Self-contained (`spec.cmd`, `spec.ps1` + bundled Node 22 runtime) |
+| Windows ARM64 | `spec_<version>_windows_arm64.zip` | Self-contained (Windows on ARM) |
+| macOS Apple Silicon | `spec_<version>_darwin_arm64.tar.gz` | Self-contained (M1–M4) |
+| macOS Intel | `spec_<version>_darwin_x64.tar.gz` | Self-contained (x86_64) |
+| Linux x64 | `spec_<version>_linux_x64.tar.gz` | Self-contained (x86_64) |
+| Linux ARM64 | `spec_<version>_linux_arm64.tar.gz` | Self-contained (aarch64) |
+| Universal (Node >= 22.5) | `spec_<version>_universal.tar.gz` | Lightweight bundle using existing system Node >= 22.5 |
+
+### Build from Source
+
+Requires Node.js `>= 22.5.0`:
+
+```bash
+git clone https://github.com/arrake0101/spec.git
+cd spec
+npm install
+npm run build:ui
+npm link
+```
 
 ---
 
-## 安装与多端集成
+## Quick Start: Connect and Use with Your AI Agent
 
-**环境要求**：Node.js `>= 22.5.0`（使用内置 `node:sqlite`，零原生编译依赖）。
+You do **not** need to hand-write `spec` CLI commands yourself — once connected, your AI agent drives `spec` automatically while you review prototypes, answer open design questions, and inspect progress.
+
+### 1. Wire Up Your AI Coding Agent
+
+Run one command after installation to register the `spec` skill, tech/UI stack reference guides, and native plugin across your agents:
 
 ```bash
-# 1. 安装依赖并构建前端工作台产物
-npm install
-npm run build:ui
-
-# 2. 注册全局 spec 命令
-npm link
-
-# 3. 一键同步全局 Agent 技能与 Antigravity 原生插件（含右侧 Sidecar 工作台与物理级门禁 Hook）
+# Install globally for Antigravity, Claude Code, Codex, and pi at once:
 spec skill install --global all
 ```
 
-> `spec skill install --global <target>` 支持单独指定 `agy`（Antigravity 插件 + Sidecar）、`claude`、`codex`、`pi`、`agents` 或 `all`。在单个仓库内执行 `spec init --pi|--claude|--agents` 也可按项目分发技能与选型参考手册（`references/`）。
+| Agent Host | Global Install Target | What Gets Enabled |
+| :--- | :--- | :--- |
+| **Antigravity Desktop** | `spec skill install --global agy` | `/spec` skill + **Native Auxiliary Pane Workbench** (`sidecar://spec/spec_board/`) + **Gatekeeper Hooks** (blocks premature coding until open questions are resolved, and reminds the agent to re-verify `stale` features before stopping) |
+| **Claude Code** | `spec skill install --global claude` | Global `~/.claude/skills/spec/SKILL.md` + stack/UI guides |
+| **Codex CLI** | `spec skill install --global codex` | Global `~/.codex/skills/spec/SKILL.md` + stack/UI guides |
+| **pi Coding Agent** | `spec skill install --global pi` | Global `~/.pi/agent/skills/spec/SKILL.md` + stack/UI guides |
+
+> **Per-repository setup (optional)**: Inside any repo, running `spec init --claude`, `spec init --pi`, or `spec init --agents` initializes `.spec/` and writes repo-local skill instructions + `AGENTS.md` so teammates' agents automatically follow the workflow too. Non-Spec repositories remain 100% untouched.
+
+### 2. Prompt Your Agent in Natural Language
+
+Open your AI agent in any new or existing workspace and describe what you want to build:
+
+**Start a new project:**
+```text
+/spec Build a multi-cluster alert storm triage console (web app). Align on scope, UI layout, and prototypes first, and open the Spec workbench.
+```
+*(In terminal agents such as Claude Code, Codex, or pi, simply say: `"Use the spec skill to plan and build a multi-cluster alert triage web console..."`)*
+
+**What your agent automatically does behind the scenes:**
+1. **Models the spec in one shot**: Initializes `.spec/state.db` and runs `spec apply` to record the **Charter** (goal, tech stack, non-goals), **Modules**, **Screens**, **Feature specs** (with scenarios, Core Design, and Acceptance Rules), and any open **Questions**;
+2. **Aligns on UI prototypes before coding**: Generates local `.spec/tokens.css` and offline `.spec/prototypes/*.html` sketches for preview, and asks you to decide key product/UI trade-offs in a single round while coding gates hold back premature production edits;
+3. **Implements & verifies deterministically**: Once you confirm, resolves the blocking questions, writes the application code, runs `spec ui-check` (multi-viewport overflow/contrast check) and `spec verify` (deduplicated test execution), and commits the milestone via `spec commit`.
+
+**Iterate on existing projects or reuse modules:**
+```text
+# Evolve requirements (automatically marks affected downstream features as stale for re-verification):
+/spec Add P1 5-minute SLA auto-escalation to the triage module and re-verify affected features.
+
+# Reuse a battle-tested screen or module in another repo:
+/spec Export the S_TRIAGE screen spec pack and fork it into ../ops-portal with prefix OPS_.
+```
+
+### 3. Review and Steer in the Visual Workbench
+
+- **Inside Antigravity Desktop**: Click the **`[Spec Workbench](sidecar://spec/spec_board/)`** pill returned by the agent to open the live right-hand panel:
+  - Click any card on **Kanban Board** to inspect its full specification;
+  - Switch to **PRD Document** and click **Native Document View** to open `.spec/PRD.md` in Antigravity's native reader, where you can highlight any sentence to quote and comment directly into chat;
+  - Preview **A/B HTML prototypes**, inspect **DAG dependencies**, and review **Iteration History**.
+- **In Any Browser (Claude Code / Codex / pi)**: Launch the standalone live SSE workbench alongside your terminal agent:
+  ```bash
+  spec ui --port 4310
+  ```
 
 ---
 
-## 快速上手
+## Workbench Visual Tour
 
-### 1. 初始化并单轮原子录入产品图谱
+### 1. Kanban Board and Click-for-Detail Specification Modal
 
-使用 `spec apply -f -` 在单次事务内写入总纲、模块、正交界面、详细规格文档（`doc`）、业务流转与待确认问题：
+Board cards stay scannable with **outline number + title + 1-line summary**; clicking any card opens its full multi-section Markdown specification, clickable upstream/downstream dependency chips, and verification command.
+
+![Kanban Board](./docs/screenshots/01-board.png)
+
+![Feature Detail Modal](./docs/screenshots/02-feature-detail.png)
+
+### 2. Reverse-Compiled Borderless PRD Document
+
+Every mutation automatically syncs `.spec/PRD.md` from SQLite. Browse via the sticky table of contents, expand sections on demand, or open `.spec/PRD.md` in Antigravity's native document reader to highlight and quote sections back to the agent.
+
+![Borderless PRD Document](./docs/screenshots/03-prd-doc.png)
+
+### 3. Auto-Layered Dependency DAG and Outline Tree
+
+Powered by Dagre + ReactFlow, visualizing `1.1 -> 2.1 -> 3.2` execution order, blocking dependencies, downstream `stale` propagation, and one-click module subtree Forking.
+
+![Dependency Topology DAG](./docs/screenshots/04-topology-dag.png)
+
+### 4. Multi-Variant UI Prototype Sandbox and Stateful Flows
+
+Preview offline `.spec/tokens.css` HTML prototypes across A/B variants and Desktop / Narrow / Mobile viewports alongside the `Screen × Feature` RTM matrix and flow graph.
+
+![Screens and Flows](./docs/screenshots/05-screens-flows.png)
+
+### 5. Iteration History and Architectural Decisions
+
+A clean borderless timeline correlating resolved architectural/UI decisions with Git milestone commits and collapsible feature badges.
+
+![Iteration History](./docs/screenshots/06-history-timeline.png)
+
+---
+
+## How It Works
+
+```mermaid
+flowchart LR
+  USER["Developer\n(Natural Language + Prototype Sign-Off)"] <--> AGENT["AI Coding Agent\n(Antigravity / Claude / Codex / pi)"]
+  AGENT --> CLI["spec CLI\n(apply / ui-check / verify / commit)"]
+  CLI --> DB[(".spec/state.db\nSQLite State Store")]
+  DB --> PRD[".spec/PRD.md +\nsnapshot.json"]
+  DB --> UI["Visual Workbench\n(Sidecar / spec ui)"]
+  UI --> USER
+```
+
+- **Focused 4-Part Contract (`Charter`, `Modules × Screens → Features`, `Flows`, `Questions`)**: Strips brittle source-file lists and SQL DDL dumps out of specs so requirements never rot as code refactors. Deterministic `1 -> 1.1` and `S1` outline numbers are derived automatically.
+- **Prototype-First UI Cascade**: Guides agents through `Mobbin + Figma -> Mobbin + HTML -> Offline HTML` using local `.spec/tokens.css` (zero remote CDNs) and headless `spec ui-check` audits (`1280x800`, `720x800`, `390x844`) before writing production UI code.
+- **Deduplicated Verification & `stale` Guard**: Identical `verify_cmd` strings run once per batch; updating an upstream feature's spec or dependencies automatically marks downstream features `stale` until re-verified.
+
+---
+
+## Agent CLI and Schema Reference
+
+Under the hood, agents interact with `spec` via deterministic single-shot JSON batches and CLI subcommands:
+
+<details>
+<summary><strong>Example: Single-Transaction <code>spec apply -f -</code> Payload Used by Agents</strong></summary>
 
 ```bash
-spec init
-
 spec apply -f - <<'EOF'
 {
   "charter": {
-    "goal": "轻量级多集群告警风暴收敛与值班分诊控制台",
+    "goal": "Multi-cluster alert storm deduplication and on-call triage console",
     "form": "web",
-    "form_note": "React 19 + TS + Vite + Tailwind v4 + Coss UI；三栏锁高零横向溢出",
-    "non_goals": ["不做底层时序存储替代", "不做移动端原生 App"]
+    "form_note": "React 19 + TS + Vite + Tailwind v4 + Coss UI; 3-pane zero horizontal overflow",
+    "non_goals": ["No custom time-series storage engine", "No native mobile apps"]
   },
   "modules": [
-    { "id": "M_AUTH", "title": "值班鉴权与审计模块", "resp": "角色校验与不可篡改审计留痕" },
-    { "id": "M_ALERT", "title": "告警指纹收敛模块", "resp": "滑动窗口去重与受控静默执行" }
+    { "id": "M_AUTH", "title": "On-Call Auth & Audit Bus", "resp": "Role verification and immutable audit trail" }
   ],
   "screens": [
     {
       "id": "S_TRIAGE",
-      "title": "告警分诊主控台",
-      "layout": "左侧队列导航 + 中部高密度告警表 + 右侧上下文面板",
+      "title": "Incident Triage Console",
+      "layout": "Left queue sidebar + center alert table + right runbook inspector",
       "prototype": ".spec/prototypes/triage/",
-      "features": ["F_ROLE_GUARD", "F_DEDUP_MUTE"]
+      "features": ["F_ROLE_GUARD"]
     }
   ],
   "features": [
     {
       "id": "F_ROLE_GUARD",
       "parent": "M_AUTH",
-      "title": "值班长角色校验与操作审计",
-      "doc": "仅具备值班长角色的操作员可执行全局静默，并在同一事务写入审计记录。\n\n### 业务场景与交互流程\n- 写操作入口统一校验会话角色，被拒请求即时提示所需权限。\n\n### 核心设计机制\n- 状态变更与审计流共享本地事务提交，杜绝半成功脏数据。\n\n### 确定性验收规则与异常边界\n1. `duty_lead` 提交静默返回 `200` 并落盘审计记录\n2. 只读成员调用返回 `403` 且原告警状态不变",
+      "title": "Duty-Lead Role Guard and Transactional Audit",
+      "doc": "Only operators with the duty-lead role can trigger global mutes.\n\n### Core Design\n- State transitions and audit records commit atomically in one transaction.\n\n### Acceptance Rules\n1. `duty_lead` mute requests return `200` and persist actor audit logs\n2. Read-only viewers receive `403` with zero state mutation",
       "plan": "active",
       "verify": "npm test"
-    },
-    {
-      "id": "F_DEDUP_MUTE",
-      "parent": "M_ALERT",
-      "title": "5 分钟滑动窗口指纹合并与分档静默",
-      "doc": "5 分钟窗口内同指纹告警自动合并计数，支持 30m/1h/4h/24h 四档受控静默。\n\n### 确定性验收规则与异常边界\n1. 同窗口重复指纹仅展示 1 条聚合记录并递增计数\n2. 静默期内抑制重复外部通知，到期自动解封",
-      "deps": ["F_ROLE_GUARD"],
-      "plan": "active",
-      "verify": "npm test"
-    },
-    {
-      "id": "F_REPORT",
-      "parent": "M_ALERT",
-      "title": "值班周报导出",
-      "plan": "later"
     }
   ],
   "flows": [
-    {
-      "id": "FL1",
-      "scene": "告警处置",
-      "from": "待分诊",
-      "to": "已静默归档",
-      "when": "校验角色通过并设置静默窗口",
-      "features": ["F_ROLE_GUARD", "F_DEDUP_MUTE"],
-      "terminal": true
-    }
+    { "id": "FL1", "scene": "Alert Triage", "from": "Pending", "to": "Muted", "when": "Role verified", "features": ["F_ROLE_GUARD"], "terminal": true }
   ],
   "questions": [
-    {
-      "id": "Q1",
-      "ask": "主控台桌面布局密度 -> 采用 Coss UI 三栏锁高零溢出布局（推荐）",
-      "blocks": ["S_TRIAGE"]
-    }
+    { "id": "Q1", "ask": "Desktop layout density -> Coss UI 3-pane locked-viewport layout (Recommended)", "blocks": ["S_TRIAGE"] }
   ]
 }
 EOF
 ```
 
-### 2. 原型对齐、方案确认、去重验证与版本归档
+</details>
 
-```bash
-# 确认方案解锁业务编码（门禁由 can_code=false 转为 true）
-spec q resolve Q1 --answer "采用 Coss UI 三栏锁高布局 + 本地 .spec/tokens.css"
-
-# 多视口检查离线 HTML 原型与构建产物（1280x800 / 720x800 / 390x844）
-spec ui-check --entry .spec/prototypes/triage/
-spec ui-check --entry dist
-
-# 自动合并相同验收命令执行，全部 active 变绿后归档提交（later/cut 不阻塞）
-spec verify
-spec commit -m "feat: 完成告警分诊主控台首波闭环"
-```
-
-### 3. 打开可视化工作台、导出 PRD 与子树复用
-
-```bash
-# 本地浏览器打开五视图工作台（Antigravity 内可直接点击 [Spec 工作台](sidecar://spec/spec_board/)）
-spec ui --port 4310
-
-# 输出或另存从 SQLite 反向生成的结构化 PRD Markdown
-spec doc -o docs/PRD.md
-
-# 按界面或模块导出纯净契约包并在其他项目中带前缀 Fork
-spec export --screen S_TRIAGE -o triage.spec-pack.json
-spec fork triage.spec-pack.json --prefix OPS_ --dir ../another-project
-```
-
----
-
-## CLI 命令速查
-
-| 命令 | 说明 |
+| Command | Description |
 | :--- | :--- |
-| `spec init [--pi\|--claude\|--agents]` | 初始化 `.spec/state.db`、Git 仓库（可选 `--no-git`）及项目本地技能目录 |
-| `spec status [--focus] [--json]` | 查看图谱健康度、层级序号、阻塞原因、待办就绪节点与模块树 |
-| `spec apply [-f <file.json\|->]` | 单事务原子批量写入总纲、模块、界面、需求、流转与问题 |
-| `spec charter set / show / clear` | 设定、查看或重置产品总纲（`--goal`、`--form`、`--note`、`--non-goals`） |
-| `spec mod set / rm / ls` | 管理业务或技术能力模块（`Modules`） |
-| `spec screen set / rm / ls` | 管理正交用户界面（`--layout`、`--figma`、`--prototype`、`--features`） |
-| `spec feat set / rm / ls` | 管理原子功能节点（`--parent`、`--doc`、`--deps`、`--plan`、`--verify`） |
-| `spec flow add / rm / ls` | 管理有状态业务流转边并执行死胡同/孤岛/死循环元约束检查 |
-| `spec q add / resolve / rm / ls` | 记录未决方案问题并在确认后解锁编码门禁 |
-| `spec verify [<id>] [--all]` | 按命令去重运行可执行验收脚本并更新 `green / failed / stale` 状态 |
-| `spec ui-check [--entry <path> \| --url <url>]` | 多视口无头巡检横向溢出、断链、对比度与元素重叠 |
-| `spec commit [-m <msg>]` | 校验当前活跃功能全绿后生成带决策与图谱元数据的 Git 提交 |
-| `spec doc [-o <path>]` | 从 SQLite 实时反向编译输出结构化 Markdown 需求文档 |
-| `spec export / import / fork` | 按模块或界面导出 `.spec-pack.json` 契约包并跨项目复用 |
-| `spec ui [--port 4310]` | 启动本地 HTTP + SSE 实时五视图可视化工作台 |
-| `spec skill install / ref / show` | 分发多平台 Agent 技能与插件，或查阅内置技术栈与 UI 选型速查手册 |
+| `spec skill install --global <target>` | Install global skills/plugins for `agy`, `claude`, `codex`, `pi`, `agents`, or `all` |
+| `spec skill ref [tech\|ui\|all]` | Output built-in tech-stack and UI-stack decision guides for agent context |
+| `spec init [--pi\|--claude\|--agents]` | Initialize `.spec/state.db`, Git repo (optional `--no-git`), and repo-local agent skills |
+| `spec status [--focus] [--json]` | Inspect project health, `1 -> 1.1` outline numbers, blockers, and ready queue |
+| `spec apply [-f <file.json\|->]` | Atomically upsert Charter, Modules, Screens, Features, Flows, and Questions |
+| `spec charter / mod / screen / feat / flow` | Granular CRUD subcommands for each contract section (`--doc` up to 8000 chars) |
+| `spec q add / resolve / rm / ls` | Manage blocking design questions and unlock coding gates (`can_code`) |
+| `spec ui-check [--entry <path> \| --url <url>]` | Headless multi-viewport check for horizontal overflow, broken assets, contrast, and overlaps |
+| `spec verify [<id>] [--all]` | Run deduplicated verification commands and update `green / failed / stale` states |
+| `spec commit [-m <msg>]` | Commit verified milestones with structured Git trailers (`later / cut` non-blocking) |
+| `spec doc [-o <path>]` | Reverse-compile structured Markdown PRD directly from `.spec/state.db` |
+| `spec export / import / fork` | Export clean `.spec-pack.json` subtrees and fork across repositories with `--prefix` |
+| `spec ui [--port 4310]` | Launch the standalone live HTTP + SSE visual workbench |
 
 ---
 
-## 目录结构
+## Repository Layout and Release Automation
 
 ```text
 .
-├── bin/
-│   └── spec.mjs                 # CLI 可执行入口
-├── src/
-│   ├── cli.mjs                  # 命令行参数解析与子命令分发
-│   ├── db.mjs                   # SQLite STRICT 表结构、快照水合与历史版本只读兼容
-│   ├── engine.mjs               # 四块图谱引擎、1->1.1 序号派生、反向 PRD 编译、去重验证与子树导出
-│   ├── git.mjs                  # Git 提交关联与 Trailer 解析
-│   ├── registry.mjs             # 多工作区与会话级活跃仓库注册表
-│   ├── server.mjs               # 本地五视图工作台 HTTP + SSE 服务与安全原型沙箱
-│   ├── skills.mjs               # 多宿主 SKILL.md 与 Antigravity 插件一键安装器
-│   └── ui-check.mjs             # 多视口横向溢出、对比度与元素重叠巡检器
-├── ui/                          # React 19 + TypeScript + Tailwind v4 + Coss UI 工作台前端源码
-│   ├── views/                   # 五大视图（推进看板 / 需求文档 / 依赖拓扑 / 界面与流转 / 迭代记录）
-│   └── components/              # 需求详细规格弹窗、Markdown 渲染器、子树 Fork 弹窗与基础组件
-├── plugins/
-│   └── antigravity/             # Antigravity 原生插件模板（Sidecar 面板、门禁 Hooks 与按需触发规则）
-├── references/                  # 内置默认技术栈（tech-stack-guide.md）与 UI 选型手册（ui-stack-guide.md）
-├── docs/
-│   └── screenshots/             # 工作台高清展示截图
-└── tests/
-    └── spec.test.mjs            # 全链路单元与端到端回归测试套件
+├── bin/spec.mjs                     # CLI entry point
+├── src/                             # SQLite state engine, reverse PRD compiler, HTTP/SSE server & ui-check
+├── ui/                              # React 19 + TypeScript + Tailwind v4 + Coss UI workbench frontend
+├── plugins/antigravity/             # Antigravity native plugin bundle (Sidecar, Gatekeeper Hooks & Rules)
+├── references/                      # Built-in tech-stack-guide.md & ui-stack-guide.md for AI agents
+├── scripts/
+│   ├── package-release.mjs          # Cross-platform standalone archive builder (bundles Node 22 LTS)
+│   └── generate-pm-manifests.mjs    # Scoop & Homebrew Tap manifest generator
+├── packaging/                       # Scoop & Homebrew templates + zero-secret pull-sync workflow
+├── .github/workflows/
+│   ├── ci.yml                       # Cross-OS CI matrix (Ubuntu, Windows, macOS)
+│   └── release.yml                  # Automated GitHub Release builder + Scoop Bucket & Homebrew Tap sync
+└── tests/spec.test.mjs              # End-to-end unit & integration test suite
 ```
+
+Development and packaging commands:
+
+```bash
+npm run typecheck                                    # TypeScript strict check
+npm run build:ui                                     # Build production UI bundle into dist-ui/
+npm test                                             # Run full node:test suite
+npm run package:release -- --target windows-x64      # Build standalone release archive
+```
+
+> **Automated Releases & Package Managers**: Pushing a `v*` tag (e.g. `git tag v1.2.3 && git push origin v1.2.3`) triggers `.github/workflows/release.yml` to build all 7 platform archives, publish the GitHub Release with `SHA256SUMS.txt`, and automatically push updated manifests to [arrake0101/scoop-bucket](https://github.com/arrake0101/scoop-bucket) (`bucket/spec.json`) and [arrake0101/homebrew-tap](https://github.com/arrake0101/homebrew-tap) (`Formula/spec.rb`) when `PACKAGE_MANAGER_TOKEN` is set (or sync via `Excavator` / `packaging/homebrew/sync-spec.yml` without cross-repo secrets).
 
 ---
 
-## 开发与验证
-
-```bash
-npm run typecheck   # TypeScript 严格类型检查
-npm run build:ui    # 构建前端静态资源至 dist-ui/
-npm test            # 运行 node:test 全量单元与集成测试套件
-```
-
 ## License
 
-MIT
+Released under the [MIT License](./LICENSE).

@@ -356,6 +356,23 @@ function copyDirWithSpecRootStamp(srcDir, destDir, specRootPosix) {
   }
 }
 
+function resolveStablePackageRoot(pkgRoot) {
+  const norm = path.resolve(pkgRoot).replace(/\\/g, '/');
+  // Scoop: .../scoop/apps/spec/<version>/app -> .../scoop/apps/spec/current/app
+  const scoopMatch = /^(.*\/scoop\/apps\/[^/]+)\/[^/]+(\/.*)?$/i.exec(norm);
+  if (scoopMatch) {
+    const candidate = `${scoopMatch[1]}/current${scoopMatch[2] || ''}`;
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  // Homebrew: .../<prefix>/Cellar/<formula>/<version>/libexec/app -> .../<prefix>/opt/<formula>/libexec/app
+  const brewMatch = /^(.*)\/Cellar\/([^/]+)\/[^/]+(\/.*)?$/.exec(norm);
+  if (brewMatch) {
+    const candidate = `${brewMatch[1]}/opt/${brewMatch[2]}${brewMatch[3] || ''}`;
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return norm;
+}
+
 export function installGlobalSkill(target = 'pi', homeDir = os.homedir()) {
   const parts = GLOBAL_TARGET_PATHS[target];
   if (!parts) {
@@ -366,7 +383,7 @@ export function installGlobalSkill(target = 'pi', homeDir = os.homedir()) {
 
   if (target === 'agy' && fs.existsSync(BUNDLED_AGY_PLUGIN_DIR)) {
     const pluginDest = path.join(homeDir, '.gemini', 'config', 'plugins', 'spec');
-    const specRootPosix = path.resolve(PACKAGE_ROOT).replace(/\\/g, '/');
+    const specRootPosix = resolveStablePackageRoot(PACKAGE_ROOT);
     copyDirWithSpecRootStamp(BUNDLED_AGY_PLUGIN_DIR, pluginDest, specRootPosix);
   }
 

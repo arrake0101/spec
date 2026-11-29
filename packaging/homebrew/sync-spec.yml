@@ -1,0 +1,117 @@
+# Drop into `arrake0101/homebrew-tap/.github/workflows/sync-spec.yml` for zero-secret pull-based auto-updates
+name: Sync Spec Formula
+
+on:
+  schedule:
+    - cron: "25 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-spec-formula
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    name: Auto-update Formula/spec.rb
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      UPSTREAM_REPO: "arrake0101/spec"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check latest spec release & update Formula/spec.rb
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="$(gh release view --repo "$UPSTREAM_REPO" --json tagName --jq '.tagName')"
+          VERSION="${TAG#v}"
+
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          gh release download "$TAG" \
+            --repo "$UPSTREAM_REPO" \
+            --pattern "SHA256SUMS.txt" \
+            --dir "$TMP_DIR" \
+            --clobber
+
+          sha_of() {
+            awk -v f="$1" '$2 == f || $2 == "*"f { print tolower($1) }' "$TMP_DIR/SHA256SUMS.txt" | head -n1
+          }
+
+          H_DARWIN_ARM="$(sha_of "spec_${VERSION}_darwin_arm64.tar.gz")"
+          H_DARWIN_X64="$(sha_of "spec_${VERSION}_darwin_x64.tar.gz")"
+          H_LINUX_ARM="$(sha_of "spec_${VERSION}_linux_arm64.tar.gz")"
+          H_LINUX_X64="$(sha_of "spec_${VERSION}_linux_x64.tar.gz")"
+
+          for h in "$H_DARWIN_ARM" "$H_DARWIN_X64" "$H_LINUX_ARM" "$H_LINUX_X64"; do
+            if [[ ! "$h" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "Invalid or missing SHA256 in SHA256SUMS.txt for version ${VERSION}" >&2
+              exit 1
+            fi
+          done
+
+          mkdir -p Formula
+          cat > Formula/spec.rb <<EOF
+          class Spec < Formula
+            desc "SQLite product specification graph and 5-view workbench for AI coding agents"
+            homepage "https://github.com/${UPSTREAM_REPO}"
+            version "${VERSION}"
+            license "MIT"
+
+            on_macos do
+              on_arm do
+                url "https://github.com/${UPSTREAM_REPO}/releases/download/v#{version}/spec_#{version}_darwin_arm64.tar.gz"
+                sha256 "${H_DARWIN_ARM}"
+              end
+              on_intel do
+                url "https://github.com/${UPSTREAM_REPO}/releases/download/v#{version}/spec_#{version}_darwin_x64.tar.gz"
+                sha256 "${H_DARWIN_X64}"
+              end
+            end
+
+            on_linux do
+              on_arm do
+                url "https://github.com/${UPSTREAM_REPO}/releases/download/v#{version}/spec_#{version}_linux_arm64.tar.gz"
+                sha256 "${H_LINUX_ARM}"
+              end
+              on_intel do
+                url "https://github.com/${UPSTREAM_REPO}/releases/download/v#{version}/spec_#{version}_linux_x64.tar.gz"
+                sha256 "${H_LINUX_X64}"
+              end
+            end
+
+            def install
+              libexec.install Dir["*"]
+              bin.install_symlink libexec/"bin/spec"
+            end
+
+            def caveats
+              <<~EOS
+                To sync global skills and the Antigravity native Sidecar plugin, run:
+                  spec skill install --global all
+              EOS
+            end
+
+            test do
+              assert_match version.to_s, shell_output("#{bin}/spec --version")
+            end
+          end
+          EOF
+
+          sed -i 's/^          //' Formula/spec.rb
+
+          if git diff --quiet Formula/spec.rb; then
+            echo "Formula/spec.rb is already up to date (${VERSION})."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/spec.rb
+          git commit -m "chore(formula): bump spec to ${VERSION}"
+          git pull --rebase origin main
+          git push origin main
