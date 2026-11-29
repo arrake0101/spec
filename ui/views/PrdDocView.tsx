@@ -1,32 +1,24 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Check,
-  CheckCheck,
   Copy,
   Download,
   ExternalLink,
-  MessageSquareText,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { extractFeatureSummary, FeatureMarkdown } from '../components/FeatureMarkdown';
-import { type ActiveSelectionDraft, computePopoverCoords } from '../components/SelectionCommentPopover';
 import type { FeatureItem, ViewProps } from '../types';
 import {
   buildProjectSeqMaps,
   compileClientPrdMarkdown,
   copyTextSafe,
   FORM_META,
-  mutateWorkbenchCommentStatus,
   PLAN_META,
   resolveProjectScreens,
   sidecarFetch,
   STATE_META,
   toVsCodeFileUri,
 } from '../utils';
-
-export interface PrdDocViewExtraProps extends ViewProps {
-  onRequestComment?: (draft: ActiveSelectionDraft) => void;
-}
 
 function formatRepoTitle(repoPath: string): string {
   const clean = repoPath.replace(/\\/g, '/').replace(/\/+$/, '');
@@ -40,11 +32,9 @@ export function PrdDocView({
   focusDocFeatureRequest,
   onOpenFeatureDetail,
   onJumpToScreen,
-  onRefreshProject,
-  onRequestComment,
   selectedRepo,
   workspaceUri,
-}: PrdDocViewExtraProps) {
+}: ViewProps) {
   const { modSeqById, scrSeqById, featSeqById } = useMemo(
     () => buildProjectSeqMaps(project),
     [project]
@@ -196,7 +186,6 @@ export function PrdDocView({
     URL.revokeObjectURL(url);
   };
 
-  const openComments = project.open_comments || [];
   const c = project.charter;
   const allQuestions = project.questions || project.open_questions || [];
   const repoTitle = formatRepoTitle(project.repo_root);
@@ -429,85 +418,14 @@ export function PrdDocView({
               </strong>
             </span>
             <span className="font-mono text-[11.5px]">
-              真源 .spec/state.db · 划选任意文字可添加引用批注
+              数据源 .spec/state.db
             </span>
           </div>
         </header>
 
-        {/* Open Review Comments Strip (Appears cleanly when comments exist) */}
-        {openComments.length > 0 && (
-          <section className="space-y-2.5 border-primary/40 border-l-2 pl-4 text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 font-medium text-foreground">
-                <MessageSquareText className="size-3.5 text-primary" />
-                <span>待处理审阅批注 ({openComments.length})</span>
-              </div>
-              <button
-                className="inline-flex cursor-pointer items-center gap-1 text-muted-foreground transition hover:text-foreground"
-                onClick={async () => {
-                  await mutateWorkbenchCommentStatus({
-                    project,
-                    action: 'resolve',
-                    id: 'all',
-                    selectedRepo,
-                    workspaceUri,
-                  });
-                  onRefreshProject?.();
-                }}
-                type="button"
-              >
-                <CheckCheck className="size-3.5" />
-                全部标为已处理
-              </button>
-            </div>
-
-            <div className="divide-y divide-border/60">
-              {openComments.map((cm) => (
-                <div
-                  className="flex items-start justify-between gap-3 py-2"
-                  key={cm.id}
-                >
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-mono text-[11px] text-primary">{cm.id}</span>
-                      <span className="text-muted-foreground">
-                        [{cm.section_ref || cm.target_id || 'PRD'}]
-                      </span>
-                      {cm.selection && (
-                        <span className="max-w-xs truncate text-muted-foreground/80">
-                          「{cm.selection}」
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-foreground break-words">{cm.comment}</div>
-                  </div>
-                  <button
-                    className="shrink-0 cursor-pointer text-muted-foreground transition hover:text-foreground"
-                    onClick={async () => {
-                      await mutateWorkbenchCommentStatus({
-                        project,
-                        action: 'resolve',
-                        id: cm.id,
-                        selectedRepo,
-                        workspaceUri,
-                      });
-                      onRefreshProject?.();
-                    }}
-                    type="button"
-                  >
-                    已处理
-                  </button>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-
         {/* Preface A: Charter */}
         <section
           className="scroll-mt-20 space-y-2.5"
-          data-section-ref="总纲 · 技术底座与边界"
-          data-target-id="CHARTER"
           id="prd-sec-charter"
         >
           <div className="font-mono text-[11px] text-muted-foreground uppercase tracking-wider">
@@ -721,31 +639,8 @@ export function PrdDocView({
                                 </div>
                               </button>
 
-                              {/* Quiet Right Indicators (Comment on hover + Minimal status dot + +/-) */}
+                              {/* Quiet Right Status Indicator & +/- */}
                               <div className="flex shrink-0 items-center gap-2.5 pt-0.5 text-xs">
-                                {onRequestComment && (
-                                  <button
-                                    className="cursor-pointer text-muted-foreground opacity-0 transition hover:text-primary focus:opacity-100 group-hover:opacity-100"
-                                    onClick={(ev) => {
-                                      const rect = ev.currentTarget.getBoundingClientRect();
-                                      const coords = computePopoverCoords(
-                                        rect.left,
-                                        rect.bottom
-                                      );
-                                      onRequestComment({
-                                        targetId: f.id,
-                                        sectionRef,
-                                        selection: summary || f.title,
-                                        left: coords.left,
-                                        top: coords.top,
-                                      });
-                                    }}
-                                    type="button"
-                                  >
-                                    批注
-                                  </button>
-                                )}
-
                                 {f.plan !== 'active' && (
                                   <span className="font-mono text-[11px] text-muted-foreground">
                                     {PLAN_META[f.plan].short}

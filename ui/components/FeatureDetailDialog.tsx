@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   ArrowRight,
   FileText,
-  MessageSquarePlus,
   Monitor,
   Terminal,
 } from 'lucide-react';
@@ -25,8 +24,7 @@ import {
   resolveProjectScreens,
   STATE_META,
 } from '../utils';
-import { extractFeatureSummary, FeatureMarkdown } from './FeatureMarkdown';
-import { type ActiveSelectionDraft, computePopoverCoords } from './SelectionCommentPopover';
+import { FeatureMarkdown } from './FeatureMarkdown';
 
 export interface FeatureDetailDialogProps {
   project: ProjectState;
@@ -35,7 +33,6 @@ export interface FeatureDetailDialogProps {
   onSelectFeatureId: (featureId: string) => void;
   onJumpToDocFeature?: (featureId: string) => void;
   onJumpToScreen?: (screenId: string) => void;
-  onRequestComment?: (draft: ActiveSelectionDraft) => void;
 }
 
 export function FeatureDetailDialog({
@@ -45,7 +42,6 @@ export function FeatureDetailDialog({
   onSelectFeatureId,
   onJumpToDocFeature,
   onJumpToScreen,
-  onRequestComment,
 }: FeatureDetailDialogProps) {
   const open = Boolean(featureId);
   const lastFeatureIdRef = useRef<string>('');
@@ -110,15 +106,11 @@ export function FeatureDetailDialog({
 
           <DialogTitle className="text-lg leading-snug">{feature.title}</DialogTitle>
           <DialogDescription className="text-xs">
-            划选正文任意段落可直接添加引用批注；支持跳转上下游依赖或定位到完整 PRD 章节。
+            完整结构化规格说明；支持跳转上下游依赖或定位到需求文档章节。
           </DialogDescription>
         </DialogHeader>
 
-        <DialogPanel
-          className="flex flex-col gap-5 py-4"
-          data-section-ref={sectionLabel}
-          data-target-id={feature.id}
-        >
+        <DialogPanel className="flex flex-col gap-5 py-4">
           {feature.blocking_questions.length > 0 && (
             <div className="rounded-lg border border-warning/45 bg-warning/10 px-3.5 py-2.5 text-warning-foreground text-xs">
               挂有未决问题：{feature.blocking_questions.join(', ')}
@@ -231,27 +223,6 @@ export function FeatureDetailDialog({
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
-              {onRequestComment && (
-                <Button
-                  onClick={(ev) => {
-                    const rect = ev.currentTarget.getBoundingClientRect();
-                    const coords = computePopoverCoords(rect.left, rect.top);
-                    onRequestComment({
-                      targetId: feature.id,
-                      sectionRef: sectionLabel,
-                      selection: extractFeatureSummary(feature.rule) || feature.title,
-                      left: coords.left,
-                      top: coords.top,
-                    });
-                  }}
-                  size="xs"
-                  variant="outline"
-                >
-                  <MessageSquarePlus className="size-3.5" />
-                  批注此需求
-                </Button>
-              )}
-
               {onJumpToDocFeature && (
                 <Button
                   onClick={() => {

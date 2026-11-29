@@ -1,6 +1,6 @@
 {
   "name": "spec-cli",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "spec 1.2 — 极简四块产品图谱 · 五视图工作台（需求文档按需展开与划选批注 + 推进看板 + 依赖拓扑 + 界面与流转 + 波次与决策） · 层级序号 · SQLite 反向编译 PRD · 模块子树 Fork",
   "type": "module",
   "bin": {

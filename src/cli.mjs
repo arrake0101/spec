@@ -41,7 +41,7 @@ import {
 import { startUiServer } from './server.mjs';
 import { DEFAULT_UI_VIEWPORTS, runUiCheck } from './ui-check.mjs';
 
-export const VERSION = '1.2.1';
+export const VERSION = '1.2.2';
 
 const HELP_TEXT = `spec v${VERSION} — 极简四块产品图谱 · 反向结构化 PRD 与按需展开批注 · 验证去重 · 分波存档与子树 Fork
 

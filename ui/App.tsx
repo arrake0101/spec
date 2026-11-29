@@ -5,7 +5,6 @@ import {
   FolderGit2,
   GitCommitHorizontal,
   Lock,
-  MessageSquareText,
   Moon,
   Sun,
   Workflow,
@@ -36,12 +35,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { FeatureDetailDialog } from './components/FeatureDetailDialog';
-import {
-  type ActiveSelectionDraft,
-  SelectionCommentPopover,
-} from './components/SelectionCommentPopover';
 import { SubtreeForkDialog } from './components/SubtreeForkDialog';
-import { PrdDocView } from './views/PrdDocView';
 import type {
   FocusDocFeatureRequest,
   FocusScreenRequest,
@@ -108,8 +102,6 @@ export function App() {
   const [focusDocFeatureRequest, setFocusDocFeatureRequest] =
     useState<FocusDocFeatureRequest | null>(null);
   const focusDocSeqRef = useRef<number>(0);
-  const [selectionCommentDraft, setSelectionCommentDraft] =
-    useState<ActiveSelectionDraft | null>(null);
   const [refreshNonce, setRefreshNonce] = useState<number>(0);
   const [waveFilter, setWaveFilter] = useState<string>('all');
   const [liveConnected, setLiveConnected] = useState<boolean>(true);
@@ -388,16 +380,16 @@ export function App() {
 
   const waveSelectItems = project.git?.enabled
     ? [
-        { value: 'all', label: `全部波次 (${project.features.length})` },
+        { value: 'all', label: `全部版本 (${project.features.length})` },
         {
           value: 'current',
-          label: `本波未存档 (${project.git.uncommitted_feature_ids.length})`,
+          label: `未提交变更 (${project.git.uncommitted_feature_ids.length})`,
         },
         ...project.git.commits.map((c) => {
           const shortTitle = c.subject.length > 14 ? `${c.subject.slice(0, 14)}…` : c.subject;
           return {
             value: `commit:${c.index}`,
-            label: `#${c.index} (+${c.added_feature_ids.length}) · ${shortTitle}`,
+            label: `#${c.index} · ${shortTitle}`,
           };
         }),
       ]
@@ -538,17 +530,6 @@ export function App() {
                 后续 {s.later}
               </Badge>
             )}
-            {(project.open_comments?.length ?? 0) > 0 && (
-              <Button
-                onClick={() => setActiveViewId('doc')}
-                size="xs"
-                title="查看待处理的文档审阅批注"
-                variant={activeView.id === 'doc' ? 'secondary' : 'outline'}
-              >
-                <MessageSquareText className="size-3.5 text-primary" />
-                批注 {project.open_comments?.length}
-              </Button>
-            )}
 
             {project.git?.enabled && (
               <>
@@ -558,10 +539,10 @@ export function App() {
                   value={waveFilter}
                 >
                   <SelectTrigger
-                    aria-label="按 Git 波次筛选功能节点"
+                    aria-label="按版本提交筛选需求节点"
                     className="w-auto min-w-0 max-w-[186px] text-xs"
                     size="sm"
-                    title="按本次未归档波次或历史 Git 存档筛选功能节点"
+                    title="按未提交变更或历史提交版本筛选需求节点"
                   >
                     <SelectValue />
                   </SelectTrigger>
@@ -577,11 +558,11 @@ export function App() {
                 <Button
                   onClick={() => setActiveViewId('waves_ledger')}
                   size="xs"
-                  title="查看拍板决策与 Git 波次存档账本"
+                  title="查看 Git 提交时间线与关键方案确认记录"
                   variant={activeView.id === 'waves_ledger' ? 'secondary' : 'outline'}
                 >
                   <GitCommitHorizontal className="size-3.5" />
-                  存档 {project.git.total_commits}
+                  提交 {project.git.total_commits}
                   {project.git.dirty_count > 0 && (
                     <span className="text-warning-foreground">·待存</span>
                   )}
@@ -638,7 +619,7 @@ export function App() {
                 size="xs"
                 variant="outline"
               >
-                波次筛选 ({visibleFeatures.length}/{project.features.length})
+                版本筛选 ({visibleFeatures.length}/{project.features.length})
                 <X className="size-3" />
               </Button>
             )}
@@ -671,60 +652,31 @@ export function App() {
         {/* Main Workspace */}
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           <main className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
-            {activeView.id === 'doc' ? (
-              <PrdDocView
-                focusDocFeatureRequest={focusDocFeatureRequest}
-                focusScreenRequest={focusScreenRequest}
-                onForkModule={setForkModuleId}
-                onJumpToBoard={() => {
-                  setFocusScreenRequest(null);
-                  setActiveViewId('board');
-                }}
-                onJumpToDocFeature={handleJumpToDocFeature}
-                onJumpToScreen={handleJumpToScreen}
-                onOpenFeatureDetail={setDetailModalFeatureId}
-                onRefreshProject={() => {
-                  etagRef.current = '';
-                  setRefreshNonce((n) => n + 1);
-                }}
-                onRequestComment={setSelectionCommentDraft}
-                onSelectFeature={handleSelectFeature}
-                onWaveFilterChange={setWaveFilter}
-                project={project}
-                selectedFeatureId={selectedFeatureId}
-                selectedRepo={selectedRepo}
-                theme={theme}
-                visibleFeatures={visibleFeatures}
-                waveFilter={waveFilter}
-                workspaceUri={hostWorkspaceUri}
-              />
-            ) : (
-              <ActiveViewComponent
-                focusDocFeatureRequest={focusDocFeatureRequest}
-                focusScreenRequest={focusScreenRequest}
-                onForkModule={setForkModuleId}
-                onJumpToBoard={() => {
-                  setFocusScreenRequest(null);
-                  setActiveViewId('board');
-                }}
-                onJumpToDocFeature={handleJumpToDocFeature}
-                onJumpToScreen={handleJumpToScreen}
-                onOpenFeatureDetail={setDetailModalFeatureId}
-                onRefreshProject={() => {
-                  etagRef.current = '';
-                  setRefreshNonce((n) => n + 1);
-                }}
-                onSelectFeature={handleSelectFeature}
-                onWaveFilterChange={setWaveFilter}
-                project={project}
-                selectedFeatureId={selectedFeatureId}
-                selectedRepo={selectedRepo}
-                theme={theme}
-                visibleFeatures={visibleFeatures}
-                waveFilter={waveFilter}
-                workspaceUri={hostWorkspaceUri}
-              />
-            )}
+            <ActiveViewComponent
+              focusDocFeatureRequest={focusDocFeatureRequest}
+              focusScreenRequest={focusScreenRequest}
+              onForkModule={setForkModuleId}
+              onJumpToBoard={() => {
+                setFocusScreenRequest(null);
+                setActiveViewId('board');
+              }}
+              onJumpToDocFeature={handleJumpToDocFeature}
+              onJumpToScreen={handleJumpToScreen}
+              onOpenFeatureDetail={setDetailModalFeatureId}
+              onRefreshProject={() => {
+                etagRef.current = '';
+                setRefreshNonce((n) => n + 1);
+              }}
+              onSelectFeature={handleSelectFeature}
+              onWaveFilterChange={setWaveFilter}
+              project={project}
+              selectedFeatureId={selectedFeatureId}
+              selectedRepo={selectedRepo}
+              theme={theme}
+              visibleFeatures={visibleFeatures}
+              waveFilter={waveFilter}
+              workspaceUri={hostWorkspaceUri}
+            />
           </main>
         </div>
 
@@ -735,21 +687,8 @@ export function App() {
           onOpenChange={(open) => {
             if (!open) setDetailModalFeatureId(null);
           }}
-          onRequestComment={setSelectionCommentDraft}
           onSelectFeatureId={setDetailModalFeatureId}
           project={project}
-        />
-
-        <SelectionCommentPopover
-          draft={selectionCommentDraft}
-          onCommentSaved={() => {
-            etagRef.current = '';
-            setRefreshNonce((n) => n + 1);
-          }}
-          onDraftChange={setSelectionCommentDraft}
-          project={project}
-          selectedRepo={selectedRepo}
-          workspaceUri={hostWorkspaceUri}
         />
 
         <SubtreeForkDialog
