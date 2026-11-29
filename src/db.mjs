@@ -102,17 +102,6 @@ CREATE TABLE IF NOT EXISTS flows (
   created_at    TEXT NOT NULL,
   updated_at    TEXT NOT NULL
 ) STRICT;
-
-CREATE TABLE IF NOT EXISTS review_comments (
-  id           TEXT PRIMARY KEY,
-  target_id    TEXT NOT NULL DEFAULT '',
-  section_ref  TEXT NOT NULL DEFAULT '',
-  selection    TEXT NOT NULL DEFAULT '',
-  comment      TEXT NOT NULL,
-  status       TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
-  created_at   TEXT NOT NULL,
-  resolved_at  TEXT
-) STRICT;
 `;
 
 export function inferModuleFromFiles(files = []) {
@@ -714,23 +703,6 @@ export function populateDbFromSnapshotObject(db, raw) {
       );
     }
 
-    for (const rc of raw.review_comments || []) {
-      if (!rc || !rc.id || !rc.comment) continue;
-      db.prepare(
-        `INSERT OR REPLACE INTO review_comments (id, target_id, section_ref, selection, comment, status, created_at, resolved_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        String(rc.id),
-        String(rc.target_id || ''),
-        String(rc.section_ref || ''),
-        String(rc.selection || ''),
-        String(rc.comment),
-        rc.status === 'resolved' ? 'resolved' : 'open',
-        rc.created_at || now,
-        rc.resolved_at || null
-      );
-    }
-
     db.exec('COMMIT;');
   } catch (err) {
     try {
@@ -904,7 +876,6 @@ export function inspectDatabaseTables(repoRoot) {
         'screen_features',
         'flows',
         'questions',
-        'review_comments',
         'verifications',
         'reqs',
         'req_deps',

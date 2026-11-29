@@ -135,17 +135,6 @@ export interface QuestionItem {
   commit_index?: number | null;
 }
 
-export interface ReviewCommentItem {
-  id: string;
-  target_id: string;
-  section_ref: string;
-  selection: string;
-  comment: string;
-  status: 'open' | 'resolved';
-  created_at: string;
-  resolved_at: string | null;
-}
-
 export type FlowWarningKind =
   | 'dead_end'
   | 'island'
@@ -224,13 +213,10 @@ export interface ProjectState {
     cut: number;
     module_count: number;
     screen_count: number;
-    open_comment_count?: number;
   };
   next_ready: string[];
   open_questions: QuestionItem[];
   questions: QuestionItem[];
-  open_comments?: ReviewCommentItem[];
-  review_comments?: ReviewCommentItem[];
   modules: ModuleItem[];
   screens?: ScreenItem[];
   rtm_triplets?: string[];

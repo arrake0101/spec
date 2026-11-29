@@ -664,7 +664,6 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
         'screen_features',
         'flows',
         'questions',
-        'review_comments',
         'verifications',
       ]
     );
@@ -2902,11 +2901,10 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
       assert.match(sidecarSrc, /buildExportPackPayload/);
       assert.match(sidecarSrc, /['"]\/api\/export-pack['"]/);
       assert.match(sidecarSrc, /['"]\/api\/doc['"]/);
-      assert.match(sidecarSrc, /['"]\/api\/comments['"]/);
     }
   });
 
-  it('derives hierarchical 1->1.1 outline numbers, reverse-compiles .spec/PRD.md, and persists PRD review comments across CLI & HTTP APIs', async () => {
+  it('derives hierarchical 1->1.1 outline numbers, reverse-compiles .spec/PRD.md, and serves GET /api/doc', async () => {
     const dir = makeTempDir('spec-v12-prd-comments-');
     initDatabase(dir);
     applySpecBatch(dir, {
@@ -2973,64 +2971,13 @@ describe('spec 1.0 — Four-Block PRD + Prototype Gate + Verify Deduplication + 
     assert.match(prdMd, /#### 2\.1 语义主题预设与对比度守卫/);
     assert.match(prdMd, /前置依赖：1\.1/);
 
-    // CLI `spec comment add / ls / resolve` & HTTP `/api/doc` + `/api/comments`
-    assert.equal(
-      await runCli([
-        'comment',
-        'add',
-        '--dir',
-        dir,
-        '--target',
-        'F_SETTINGS_THEME_SLICE',
-        '--section',
-        '2.1 语义主题预设与对比度守卫',
-        '--quote',
-        '对比度 >= 4.5:1',
-        '--text',
-        '大字号标题对比度阈值可放宽至 3.0:1',
-        '--json',
-      ]),
-      0
-    );
-
-    const stWithComment = computeStatus(dir, { includeGit: false });
-    assert.equal(stWithComment.open_comments.length, 1);
-    assert.equal(stWithComment.open_comments[0].id, 'C1');
-    assert.match(
-      fs.readFileSync(prdPath, 'utf8'),
-      /大字号标题对比度阈值可放宽至 3\.0:1/
-    );
-
     const uiSrv = await startUiServer(dir, 0);
     try {
-      const docRes = await fetch(`http://127.0.0.1:${uiSrv.port}/api/doc`);
+      const docRes = await fetch(`http://127.0.0.1:${uiSrv.port}/api/doc?materialize=1`);
       assert.equal(docRes.status, 200);
       const docJson = await docRes.json();
       assert.match(docJson.markdown, /#### 2\.1 语义主题预设与对比度守卫/);
-
-      const postCommentRes = await fetch(`http://127.0.0.1:${uiSrv.port}/api/comments`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'add',
-          target_id: 'F_CMD_PALETTE',
-          section_ref: '1.1 全局命令面板',
-          selection: '50ms 内打开面板',
-          comment: '补充 Esc 关闭且还原焦点断言',
-        }),
-      });
-      assert.equal(postCommentRes.status, 200);
-      const postJson = await postCommentRes.json();
-      assert.equal(postJson.item.id, 'C2');
-      assert.equal(postJson.comments.length, 2);
-
-      const resolveRes = await fetch(`http://127.0.0.1:${uiSrv.port}/api/comments`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'resolve', id: 'all' }),
-      });
-      assert.equal(resolveRes.status, 200);
-      assert.equal(computeStatus(dir, { includeGit: false }).open_comments.length, 0);
+      assert.equal(fs.existsSync(docJson.prd_path), true);
     } finally {
       await uiSrv.close();
     }

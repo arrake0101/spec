@@ -4,17 +4,12 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
-  addReviewComment,
-  clearReviewComments,
   compilePrdMarkdown,
   computeStatus,
   discoverScreenVariants,
   exportPrdDocument,
   exportSpecPack,
-  listReviewComments,
   normalizePrototypeRelPath,
-  removeReviewComment,
-  resolveReviewComment,
 } from './engine.mjs';
 import {
   getPrdMarkdownPath,
@@ -611,7 +606,6 @@ export function computeRepoDigest(repoRoot) {
             f.last_verify?.verified_at,
           ]),
           questions: st.questions,
-          review_comments: st.review_comments || [],
           flows: st.flows,
           git_log: gitStat ? [gitStat.size, gitStat.mtimeMs] : null,
         })
@@ -754,94 +748,6 @@ export function buildDocPayload(repoRoot, { materialize = false } = {}) {
     prd_path: getPrdMarkdownPath(repoRoot),
     markdown: compilePrdMarkdown(st),
   };
-}
-
-export function mutateCommentsPayload(repoRoot, data = {}) {
-  if (!repoRoot || !String(repoRoot).trim()) {
-    const err = new Error('未指定有效的 Spec 项目目录');
-    err.statusCode = 400;
-    throw err;
-  }
-  const action = String(data.action || (data.comment ? 'add' : 'list')).trim().toLowerCase();
-  if (action === 'list' || action === 'ls') {
-    const includeResolved = data.all === true || data.all === '1' || data.all === 'true';
-    return {
-      repo_root: repoRoot,
-      comments: listReviewComments(repoRoot, { includeResolved }),
-    };
-  }
-  if (action === 'add') {
-    const item = addReviewComment(repoRoot, {
-      id: data.id || '',
-      target_id: data.target_id || data.targetId || '',
-      section_ref: data.section_ref || data.sectionRef || '',
-      selection: data.selection || data.quote || '',
-      comment: data.comment || data.text || '',
-    });
-    return {
-      ok: true,
-      item,
-      comments: listReviewComments(repoRoot, { includeResolved: true }),
-    };
-  }
-  if (action === 'resolve') {
-    const res = resolveReviewComment(repoRoot, data.id || 'all');
-    return {
-      ok: true,
-      ...res,
-      comments: listReviewComments(repoRoot, { includeResolved: true }),
-    };
-  }
-  if (action === 'remove' || action === 'rm' || action === 'delete') {
-    const res = removeReviewComment(repoRoot, data.id || '');
-    return {
-      ok: true,
-      ...res,
-      comments: listReviewComments(repoRoot, { includeResolved: true }),
-    };
-  }
-  if (action === 'clear') {
-    const onlyResolved = Boolean(data.only_resolved || data.onlyResolved);
-    const res = clearReviewComments(repoRoot, { onlyResolved });
-    return {
-      ok: true,
-      ...res,
-      comments: listReviewComments(repoRoot, { includeResolved: true }),
-    };
-  }
-  const err = new Error(`不支持的批注操作 "${action}"`);
-  err.statusCode = 400;
-  throw err;
-}
-
-function readJsonRequestBody(req) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    let total = 0;
-    req.on('data', (chunk) => {
-      const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
-      total += buf.length;
-      if (total > 256 * 1024) {
-        reject(new Error('请求体过大'));
-        req.destroy();
-        return;
-      }
-      chunks.push(buf);
-    });
-    req.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8').trim();
-      if (!raw) {
-        resolve({});
-        return;
-      }
-      try {
-        resolve(JSON.parse(raw));
-      } catch {
-        reject(new Error('无效的 JSON 请求体'));
-      }
-    });
-    req.on('error', reject);
-  });
 }
 
 function computeSseClientDigest(client, serverRepoRoot, memo = new Map()) {
@@ -1014,42 +920,6 @@ export function startUiServer(repoRoot, port = 4310) {
           parsed.searchParams.get('materialize') === '1' ||
           parsed.searchParams.get('materialize') === 'true';
         sendJson(res, 200, buildDocPayload(activeRepo || repoRoot, { materialize }));
-      } catch (err) {
-        sendJson(res, err.statusCode || 500, { error: err.message });
-      }
-      return;
-    }
-
-    if (pathname === '/api/comments') {
-      if (req.method === 'POST') {
-        readJsonRequestBody(req)
-          .then((body) => {
-            const workspace = body.workspace || parsed.searchParams.get('workspace') || '';
-            const { activeRepo } = resolveTargetRepo({
-              requestedRepo: body.repo || parsed.searchParams.get('repo') || '',
-              conversationId:
-                body.conversationId || parsed.searchParams.get('conversationId') || '',
-              fallbackRoot: workspace || repoRoot || '',
-              extraRoots: repoRoot ? [repoRoot] : [],
-            });
-            sendJson(res, 200, mutateCommentsPayload(activeRepo || repoRoot, body));
-          })
-          .catch((err) => {
-            sendJson(res, err.statusCode || 400, { error: err.message });
-          });
-        return;
-      }
-
-      try {
-        const workspace = parsed.searchParams.get('workspace') || '';
-        const { activeRepo } = resolveTargetRepo({
-          requestedRepo: parsed.searchParams.get('repo') || '',
-          conversationId: parsed.searchParams.get('conversationId') || '',
-          fallbackRoot: workspace || repoRoot || '',
-          extraRoots: repoRoot ? [repoRoot] : [],
-        });
-        const all = parsed.searchParams.get('all') || '1';
-        sendJson(res, 200, mutateCommentsPayload(activeRepo || repoRoot, { action: 'list', all }));
       } catch (err) {
         sendJson(res, err.statusCode || 500, { error: err.message });
       }

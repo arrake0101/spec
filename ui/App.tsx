@@ -112,7 +112,12 @@ export function App() {
   );
 
   const etagRef = useRef<string>('');
+  const mainScrollRef = useRef<HTMLElement | null>(null);
   const theme = manualTheme || hostTheme;
+
+  useEffect(() => {
+    mainScrollRef.current?.scrollTo({ top: 0 });
+  }, [activeViewId]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -303,7 +308,7 @@ export function App() {
               <Workflow className="size-4.5" />
             </div>
             <CardTitle className="text-base">
-              当前会话尚未初始化 Spec 1.0 产品图谱
+              当前会话尚未初始化 Spec 1.2 产品图谱
             </CardTitle>
             <CardDescription className="text-xs leading-relaxed">
               在左侧对话中输入 <code className="rounded bg-muted px-1.5 py-0.5 font-mono">/spec &lt;产品目标或需求&gt;</code>
@@ -346,7 +351,7 @@ export function App() {
   if (!project) {
     return (
       <div className="flex h-screen items-center justify-center text-muted-foreground text-xs">
-        正在连接本地 Spec 1.0 状态引擎…
+        正在连接本地 Spec 1.2 状态引擎…
       </div>
     );
   }
@@ -651,7 +656,10 @@ export function App() {
 
         {/* Main Workspace */}
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
-          <main className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
+          <main
+            className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden"
+            ref={mainScrollRef}
+          >
             <ActiveViewComponent
               focusDocFeatureRequest={focusDocFeatureRequest}
               focusScreenRequest={focusScreenRequest}

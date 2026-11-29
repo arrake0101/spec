@@ -1,0 +1,12 @@
+{
+  "name": "spec",
+  "displayName": "Spec 1.2 工作台",
+  "version": "1.2.3",
+  "description": "大道至简的 SQLite 产品图谱（Spec 1.2）：五视图工作台（极简推进看板点击看详细、SQLite 反向无框需求文档按需展开与原生文档视图、依赖拓扑与子树一键 Fork、界面多变体预览与业务流转、迭代记录时间线），自动派生层级序号（1 -> 1.1），支持原型先行与 spec ui-check 多视口自检。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "/spec 帮我单轮原子定义产品总纲与模块功能树，并在右侧打开 Spec 工作台",
+    "/spec 打开右侧 Spec 工作台查看无框结构化 PRD 需求文档、推进看板与依赖拓扑",
+    "/spec 运行 spec ui-check 和 spec verify 完成多视口与功能验收并提交归档"
+  ]
+}

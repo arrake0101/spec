@@ -1,0 +1,6 @@
+{
+  "name": "spec_board",
+  "version": "1.2.3",
+  "type": "module",
+  "description": "Spec 1.2 5-view workbench sidecar for Antigravity Auxiliary Pane"
+}

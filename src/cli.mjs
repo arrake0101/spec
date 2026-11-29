@@ -3,24 +3,19 @@ import path from 'node:path';
 import { findRepoRoot, initDatabase, inspectDatabaseTables } from './db.mjs';
 import {
   addQuestion,
-  addReviewComment,
   applySpecBatch,
   clearCharter,
-  clearReviewComments,
   commitWave,
   computeStatus,
   exportPrdDocument,
   exportSpecPack,
   importSpecPack,
-  listReviewComments,
   removeFeature,
   removeFlow,
   removeModule,
   removeQuestion,
-  removeReviewComment,
   removeScreen,
   resolveQuestion,
-  resolveReviewComment,
   setCharter,
   upsertFeature,
   upsertFlow,
@@ -41,9 +36,9 @@ import {
 import { startUiServer } from './server.mjs';
 import { DEFAULT_UI_VIEWPORTS, runUiCheck } from './ui-check.mjs';
 
-export const VERSION = '1.2.2';
+export const VERSION = '1.2.3';
 
-const HELP_TEXT = `spec v${VERSION} — 极简四块产品图谱 · 反向结构化 PRD 与按需展开批注 · 验证去重 · 分波存档与子树 Fork
+const HELP_TEXT = `spec v${VERSION} — 极简四块 SQLite 产品图谱 · 反向结构化 PRD · 五视图工作台 · 验证去重与子树 Fork
 
 用法:
   spec init [--pi] [--claude] [--agents] [--no-git] [--dir <path>] [--json]
@@ -74,32 +69,26 @@ const HELP_TEXT = `spec v${VERSION} — 极简四块产品图谱 · 反向结构
   spec flow rm <id>
   spec flow ls [--scene <业务场景>] [--json]
 
-  # 板块 4：拍板决策（Questions）与文档划选批注（Comments）
+  # 板块 4：方案决策（Questions）
   spec q add <id> --ask <问题与推荐项> [--blocks M1,S1,F1]
-  spec q resolve <id> [--answer <拍板结论>]
+  spec q resolve <id> [--answer <确认结论>]
   spec q rm <id>
   spec q ls [--all] [--json]
-
-  spec comment add --text <批注意见> [--target <F-ID>] [--section <章节定位>] [--quote <划选原文>] [--json]
-  spec comment ls [--all] [--json]
-  spec comment resolve [<C-ID|all>] [--json]
-  spec comment rm <C-ID> [--json]
-  spec comment clear [--resolved] [--json]
 
   # 跨项目子树导出与 Fork 复用
   spec export [--module M1] [--screen S1] [-o <pack.spec-pack.json>] [--json]
   spec import <pack.spec-pack.json> [--prefix <ID前缀>] [--keep-answers] [--overwrite-charter] [--dir <path>] [--json]
   spec fork <pack.spec-pack.json> [--prefix <ID前缀>] [--keep-answers] [--dir <path>] [--json]
 
-  # 验证去重、UI 多视口自检与真分波归档
+  # 验证去重、UI 多视口自检与版本归档
   spec verify [<featureId|moduleId|screenId>] [--all] [--json]
   spec ui-check [--url <url> | --entry <fileOrDir>] [--viewports 1280x800,720x800,390x844] [--dir <path>] [--json]
   spec commit [-m <提交说明>] [--allow-warnings] [--json]
 
   # 诊断、工作台与技能安装
-  spec db [--table <charter|modules|screens|features|feature_deps|screen_features|flows|questions|review_comments|verifications>] [--json]
+  spec db [--table <charter|modules|screens|features|feature_deps|screen_features|flows|questions|verifications>] [--json]
   spec ui [--port 4310]
-  spec skill install [<pi|claude|agents>] [--pi] [--claude] [--agents] [--target <pi|claude|agents>] [--global|-g] [--json]
+  spec skill install [<pi|claude|agents|codex|agy|all>] [--pi] [--claude] [--agents] [--global|-g] [--json]
   spec skill show [--refs|--tech|--ui] [--json]
   spec skill ref [<tech|ui|all>] [--tech] [--ui] [--topic <tech|ui|all>] [--json]
 `;
@@ -318,15 +307,6 @@ function printStatusText(st) {
     console.log('\n未决拍板问题:');
     for (const q of st.open_questions) {
       console.log(`  🟡 ${q.id} [阻塞: ${q.blocks.join(', ') || '全局'}] ${q.ask}`);
-    }
-  }
-
-  if (Array.isArray(st.open_comments) && st.open_comments.length > 0) {
-    console.log(`\n💬 待处理文档审阅批注 (${st.open_comments.length} 条):`);
-    for (const c of st.open_comments) {
-      const ref = c.section_ref || c.target_id || 'PRD';
-      const quote = c.selection ? ` 「${c.selection}」` : '';
-      console.log(`  📌 ${c.id} [${ref}]${quote} => ${c.comment}`);
     }
   }
 
@@ -1054,64 +1034,6 @@ export async function runCli(argv) {
         process.stdout.write(res.markdown);
       }
       return 0;
-    }
-
-    if (cmd === 'comment' || cmd === 'comments') {
-      if (sub === 'add') {
-        const text = flags.text ?? flags.comment ?? flags.message ?? rest.join(' ');
-        const res = addReviewComment(root, {
-          id: flags.id || '',
-          target_id: flags.target ?? flags['target-id'] ?? '',
-          section_ref: flags.section ?? flags['section-ref'] ?? '',
-          selection: flags.quote ?? flags.selection ?? '',
-          comment: text,
-        });
-        recordActiveRepo(root);
-        if (flags.json) console.log(JSON.stringify(res, null, 2));
-        else console.log(`已记录审阅批注 ${res.id} [${res.section_ref || res.target_id || 'PRD'}]`);
-        return 0;
-      }
-      if (sub === 'resolve') {
-        const target = rest[0] || (flags.all ? 'all' : 'all');
-        const res = resolveReviewComment(root, target);
-        recordActiveRepo(root);
-        if (flags.json) console.log(JSON.stringify(res, null, 2));
-        else if (res.resolved_all) console.log(`已将 ${res.count} 条待处理批注标记为已处理`);
-        else console.log(`已处理批注 ${res.id}`);
-        return 0;
-      }
-      if (sub === 'rm' || sub === 'remove') {
-        const res = removeReviewComment(root, rest[0]);
-        recordActiveRepo(root);
-        if (flags.json) console.log(JSON.stringify(res, null, 2));
-        else console.log(`已删除批注 ${res.removed}`);
-        return 0;
-      }
-      if (sub === 'clear') {
-        const res = clearReviewComments(root, { onlyResolved: Boolean(flags.resolved) });
-        recordActiveRepo(root);
-        if (flags.json) console.log(JSON.stringify(res, null, 2));
-        else console.log(`已清理 ${res.removed_count} 条批注记录`);
-        return 0;
-      }
-      if (sub === 'ls' || !sub) {
-        const list = listReviewComments(root, { includeResolved: Boolean(flags.all) });
-        if (flags.json) {
-          console.log(JSON.stringify(list, null, 2));
-        } else if (list.length === 0) {
-          console.log('暂无待处理的文档审阅批注');
-        } else {
-          for (const c of list) {
-            const ref = c.section_ref || c.target_id || 'PRD';
-            const quote = c.selection ? ` 「${c.selection}」` : '';
-            console.log(
-              `${c.status === 'open' ? '📌' : '✅'} ${c.id} [${ref}]${quote} => ${c.comment}`
-            );
-          }
-        }
-        return 0;
-      }
-      throw new Error('用法: spec comment <add|ls|resolve|rm|clear> ...');
     }
 
     if (cmd === 'export' || (cmd === 'pack' && sub === 'export')) {

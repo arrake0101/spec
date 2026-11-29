@@ -3,7 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const BUNDLED_REFS_DIR = fileURLToPath(new URL('../references', import.meta.url));
+const PACKAGE_ROOT = fileURLToPath(new URL('..', import.meta.url));
+const BUNDLED_REFS_DIR = path.join(PACKAGE_ROOT, 'references');
+const BUNDLED_AGY_PLUGIN_DIR = path.join(PACKAGE_ROOT, 'plugins', 'antigravity');
 
 export const SKILL_REFERENCE_DEFS = [
   {
@@ -275,13 +277,13 @@ function buildAgentsBlock(skillRelPath) {
   const uiRefRel = `${skillDirRel}/references/ui-stack-guide.md`;
 
   return `${AGENTS_BLOCK_START}
-## Spec 1.1 产品图谱协同规约（必读）
+## Spec 1.2 产品图谱协同规约（必读）
 
-本项目通过 \`spec\` CLI (v1.1) 管理产品总纲（Charter）、能力模块树与正交界面（Modules / Screens → Features）、按需业务状态闭环（Flows）、拍板决策（Questions）、模块子树 Fork 与 Git 波次存档。
+本项目通过 \`spec\` CLI (v1.2) 管理产品总纲（Charter）、能力模块树与正交界面（Modules / Screens → Features）、按需业务状态闭环（Flows）、方案决策（Questions）、反向结构化 PRD（\`.spec/PRD.md\`）、模块子树 Fork 与版本存档。
 
 1. **首轮必读技能与选型指南**：在本项目中处理新功能、架构/UI 选型或需求变更时，**先读取 [\`${normSkillRel}\`](${normSkillRel})** 并执行 \`spec status --json\`；涉及技术选型与界面设计时一并读取 [\`${techRefRel}\`](${techRefRel}) 与 [\`${uiRefRel}\`](${uiRefRel})（或运行 \`spec skill ref\`）——Tier-1 默认技术栈直接定案写入总纲 \`--note\`（Tier-2 加速件须先预检可用性），正式 UI 底座/变体取舍按技能中的双层拍板适配器处理。
-2. **单轮原子落图与 UI 级联原型对齐**：严禁手改 \`.spec/state.db\` 或在图谱中堆砌 SQL DDL / ORM / 代码路径。优先用 \`spec apply -f -\` 单轮原子录入整波图谱（首波聚焦 \`active\` 闭环，次要项标 \`later\`；单个 Feature 用 \`doc\` 编写「首行一句话摘要 + 设计思路 + 验收规则」结构化 Markdown 小文档）；涉及界面时按 \`Mobbin + Figma → 缺 Figma 用 Mobbin + HTML → 缺 Mobbin 直出 HTML\` 级联，所有 UI 必须先落盘本地 \`.spec/tokens.css\` 与 \`.spec/prototypes/*.html\` 参考图并与用户对齐后再写业务代码。
-3. **多视口自检、去重验证与分波归档**：结清未决问题后编写业务代码，执行 \`spec ui-check\`（多视口零溢出）与 \`spec verify\`（同命令自动合并去重），全部 \`active\` 功能跑绿后执行 \`spec commit -m "..."\` 存档。
+2. **单轮原子落图与 UI 级联原型对齐**：严禁手改 \`.spec/state.db\`、\`.spec/PRD.md\` 或在图谱中堆砌 SQL DDL / ORM / 代码路径。优先用 \`spec apply -f -\` 单轮原子录入整波图谱（首波聚焦 \`active\` 闭环，次要项标 \`later\`；单个 Feature 用 \`doc\` 编写「首行一句话摘要 + 业务场景与交互流程 + 核心设计机制 + 验收规则」详细结构化 Markdown 规格文档）；涉及界面时按 \`Mobbin + Figma → 缺 Figma 用 Mobbin + HTML → 缺 Mobbin 直出 HTML\` 级联，所有 UI 必须先落盘本地 \`.spec/tokens.css\` 与 \`.spec/prototypes/*.html\` 参考图并与用户对齐后再写业务代码。
+3. **多视口自检、去重验证与版本归档**：结清未决问题后编写业务代码，执行 \`spec ui-check\`（多视口零溢出）与 \`spec verify\`（同命令自动合并去重），全部 \`active\` 功能跑绿后执行 \`spec commit -m "..."\` 存档。
 ${AGENTS_BLOCK_END}`;
 }
 
@@ -335,6 +337,25 @@ export function installSkill(repoRoot, target = 'pi') {
   return dest;
 }
 
+function copyDirWithSpecRootStamp(srcDir, destDir, specRootPosix) {
+  if (!fs.existsSync(srcDir)) return;
+  fs.mkdirSync(destDir, { recursive: true });
+  for (const ent of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    const srcPath = path.join(srcDir, ent.name);
+    const destPath = path.join(destDir, ent.name);
+    if (ent.isDirectory()) {
+      copyDirWithSpecRootStamp(srcPath, destPath, specRootPosix);
+    } else if (ent.isFile()) {
+      if (/\.(mjs|js|json|md)$/i.test(ent.name)) {
+        const raw = fs.readFileSync(srcPath, 'utf8');
+        fs.writeFileSync(destPath, raw.replaceAll('__SPECFLOW_ROOT__', specRootPosix), 'utf8');
+      } else {
+        fs.copyFileSync(srcPath, destPath);
+      }
+    }
+  }
+}
+
 export function installGlobalSkill(target = 'pi', homeDir = os.homedir()) {
   const parts = GLOBAL_TARGET_PATHS[target];
   if (!parts) {
@@ -342,6 +363,13 @@ export function installGlobalSkill(target = 'pi', homeDir = os.homedir()) {
       `不支持的全局目标 "${target}"，可选：agy | pi | claude | codex | agents`
     );
   }
+
+  if (target === 'agy' && fs.existsSync(BUNDLED_AGY_PLUGIN_DIR)) {
+    const pluginDest = path.join(homeDir, '.gemini', 'config', 'plugins', 'spec');
+    const specRootPosix = path.resolve(PACKAGE_ROOT).replace(/\\/g, '/');
+    copyDirWithSpecRootStamp(BUNDLED_AGY_PLUGIN_DIR, pluginDest, specRootPosix);
+  }
+
   const dest = path.join(homeDir, ...parts);
   const skillDir = path.dirname(dest);
   const refsDir = path.join(skillDir, 'references');

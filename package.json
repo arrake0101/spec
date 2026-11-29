@@ -1,7 +1,26 @@
 {
   "name": "spec-cli",
-  "version": "1.2.2",
-  "description": "spec 1.2 — 极简四块产品图谱 · 五视图工作台（需求文档按需展开与划选批注 + 推进看板 + 依赖拓扑 + 界面与流转 + 波次与决策） · 层级序号 · SQLite 反向编译 PRD · 模块子树 Fork",
+  "version": "1.2.3",
+  "description": "spec — 极简四块 SQLite 产品图谱与五视图工作台（推进看板 · 无框反向 PRD 文档 · 依赖拓扑 · 界面多变体预览与流转 · 迭代记录），支持层级序号自动派生、UI 原型多视口自检、验证命令去重与模块子树 Fork",
+  "license": "MIT",
+  "keywords": [
+    "spec",
+    "sdd",
+    "prd",
+    "sqlite",
+    "agent",
+    "antigravity",
+    "kanban",
+    "dag"
+  ],
+  "files": [
+    "bin/",
+    "src/",
+    "dist-ui/",
+    "references/",
+    "plugins/",
+    "README.md"
+  ],
   "type": "module",
   "bin": {
     "spec": "./bin/spec.mjs"

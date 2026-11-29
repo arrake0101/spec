@@ -560,9 +560,6 @@ export function writeSnapshot(repoRoot) {
         .all();
       const qRows = db.prepare('SELECT * FROM questions ORDER BY created_at ASC, id ASC').all();
       const fRows = db.prepare('SELECT * FROM flows ORDER BY created_at ASC, id ASC').all();
-      const cRows = hasTable(db, 'review_comments')
-        ? db.prepare('SELECT * FROM review_comments ORDER BY created_at ASC, id ASC').all()
-        : [];
 
       const depsByFeat = new Map();
       for (const d of depRows) {
@@ -657,16 +654,6 @@ export function writeSnapshot(repoRoot) {
           answer: q.answer,
           created_at: q.created_at,
           resolved_at: q.resolved_at,
-        })),
-        review_comments: cRows.map((c) => ({
-          id: c.id,
-          target_id: c.target_id || '',
-          section_ref: c.section_ref || '',
-          selection: c.selection || '',
-          comment: c.comment,
-          status: c.status,
-          created_at: c.created_at,
-          resolved_at: c.resolved_at,
         })),
       };
     },
@@ -2231,9 +2218,6 @@ function loadNormalizedGraphFromDb(db) {
     const qRows = db.prepare('SELECT * FROM questions ORDER BY created_at ASC, id ASC').all();
     const vRows = db.prepare('SELECT * FROM verifications').all();
     const fRows = db.prepare('SELECT * FROM flows ORDER BY created_at ASC, id ASC').all();
-    const cRows = hasTable(db, 'review_comments')
-      ? db.prepare('SELECT * FROM review_comments ORDER BY created_at ASC, id ASC').all()
-      : [];
 
     return {
       isLegacy: false,
@@ -2246,7 +2230,6 @@ function loadNormalizedGraphFromDb(db) {
       qRows,
       vRows,
       fRows,
-      cRows,
     };
   }
 
@@ -2345,7 +2328,6 @@ function loadNormalizedGraphFromDb(db) {
     qRows,
     vRows,
     fRows,
-    cRows: [],
   };
 }
 
@@ -2364,7 +2346,6 @@ export function computeStatus(repoRoot, { focus = false, includeGit = true } = {
         qRows,
         vRows,
         fRows,
-        cRows = [],
       } = loadNormalizedGraphFromDb(db);
 
       const charterNonGoals = charterRow ? JSON.parse(charterRow.non_goals_json || '[]') : [];
@@ -2766,18 +2747,6 @@ export function computeStatus(repoRoot, { focus = false, includeGit = true } = {
         (s) => `Screen ${s.id} (${s.title}) surfaces [${s.feature_ids.join(', ')}]`
       );
 
-      const reviewComments = (cRows || []).map((c) => ({
-        id: c.id,
-        target_id: c.target_id || '',
-        section_ref: c.section_ref || '',
-        selection: c.selection || '',
-        comment: c.comment,
-        status: c.status,
-        created_at: c.created_at,
-        resolved_at: c.resolved_at,
-      }));
-      const openComments = reviewComments.filter((c) => c.status === 'open');
-
       // Focus set: active non-green + 1-hop upstream anchors
       const activeWorkIds = new Set(
         allFeatures
@@ -2809,7 +2778,6 @@ export function computeStatus(repoRoot, { focus = false, includeGit = true } = {
         cut: 0,
         module_count: allModules.filter((m) => m.kind === 'module').length,
         screen_count: allScreens.length,
-        open_comment_count: openComments.length,
       };
       for (const f of allFeatures) {
         counts[f.state] = (counts[f.state] || 0) + 1;
@@ -2908,8 +2876,6 @@ export function computeStatus(repoRoot, { focus = false, includeGit = true } = {
         next_ready: nextReady,
         open_questions: openQuestions,
         questions: correlated.questions,
-        open_comments: openComments,
-        review_comments: reviewComments,
         modules: allModules,
         screens: allScreens,
         rtm_triplets: rtmTriplets,
@@ -3974,18 +3940,6 @@ export function compilePrdMarkdown(repoRootOrStatus) {
     lines.push('');
   }
 
-  const openComments = Array.isArray(st?.open_comments) ? st.open_comments : [];
-  if (openComments.length > 0) {
-    lines.push('## 待处理审阅批注');
-    lines.push('');
-    for (const c of openComments) {
-      const refLabel = c.section_ref || c.target_id || '全局文档';
-      const quoteStr = c.selection ? `（引用：「${c.selection}」）` : '';
-      lines.push(`- **[${c.id} · ${refLabel}]**${quoteStr}：${c.comment}`);
-    }
-    lines.push('');
-  }
-
   return lines.join('\n').trimEnd() + '\n';
 }
 
@@ -4012,143 +3966,6 @@ export function exportPrdDocument(repoRoot, { outPath = '' } = {}) {
     char_count: markdown.length,
     module_count: st.modules.length,
     feature_count: st.features.length,
-    open_comment_count: (st.open_comments || []).length,
     markdown,
   };
-}
-
-function nextReviewCommentId(db) {
-  const rows = hasTable(db, 'review_comments')
-    ? db.prepare('SELECT id FROM review_comments').all()
-    : [];
-  const used = new Set(rows.map((r) => r.id));
-  let idx = rows.length + 1;
-  while (used.has(`C${idx}`)) idx += 1;
-  return `C${idx}`;
-}
-
-export function addReviewComment(
-  repoRoot,
-  { id = '', target_id = '', section_ref = '', selection = '', comment = '' } = {}
-) {
-  const cleanComment = String(comment || '').trim();
-  if (!cleanComment) {
-    throw new Error('批注内容不能为空');
-  }
-  if (cleanComment.length > 2000) {
-    throw new Error(`批注内容过长（${cleanComment.length} 字符，上限 2000）`);
-  }
-  const cleanTarget = String(target_id || '').trim().slice(0, 120);
-  const cleanSection = String(section_ref || '').trim().slice(0, 200);
-  const cleanSelection = String(selection || '').trim().slice(0, 1200);
-
-  const created = withDb(repoRoot, (db) =>
-    withTx(db, () => {
-      const cid = String(id || '').trim() || nextReviewCommentId(db);
-      const ts = nowIso();
-      db.prepare(
-        `INSERT INTO review_comments (id, target_id, section_ref, selection, comment, status, created_at, resolved_at)
-         VALUES (?, ?, ?, ?, ?, 'open', ?, NULL)
-         ON CONFLICT(id) DO UPDATE SET
-           target_id = excluded.target_id,
-           section_ref = excluded.section_ref,
-           selection = excluded.selection,
-           comment = excluded.comment,
-           status = 'open',
-           resolved_at = NULL`
-      ).run(cid, cleanTarget, cleanSection, cleanSelection, cleanComment, ts);
-      return {
-        id: cid,
-        target_id: cleanTarget,
-        section_ref: cleanSection,
-        selection: cleanSelection,
-        comment: cleanComment,
-        status: 'open',
-        created_at: ts,
-        resolved_at: null,
-      };
-    })
-  );
-
-  writeSnapshot(repoRoot);
-  return created;
-}
-
-export function listReviewComments(repoRoot, { includeResolved = false } = {}) {
-  return withDb(
-    repoRoot,
-    (db) => {
-      if (!hasTable(db, 'review_comments')) return [];
-      const rows = db
-        .prepare('SELECT * FROM review_comments ORDER BY created_at ASC, id ASC')
-        .all();
-      const mapped = rows.map((c) => ({
-        id: c.id,
-        target_id: c.target_id || '',
-        section_ref: c.section_ref || '',
-        selection: c.selection || '',
-        comment: c.comment,
-        status: c.status,
-        created_at: c.created_at,
-        resolved_at: c.resolved_at,
-      }));
-      return includeResolved ? mapped : mapped.filter((c) => c.status === 'open');
-    },
-    { readonly: true }
-  );
-}
-
-export function resolveReviewComment(repoRoot, idOrAll = 'all') {
-  const target = String(idOrAll || '').trim();
-  if (!target) throw new Error('请指定要标记已处理的批注 ID（或传入 all）');
-
-  const res = withDb(repoRoot, (db) =>
-    withTx(db, () => {
-      const ts = nowIso();
-      if (target === 'all' || target === '*') {
-        const info = db
-          .prepare("UPDATE review_comments SET status = 'resolved', resolved_at = ? WHERE status = 'open'")
-          .run(ts);
-        return { resolved_all: true, count: Number(info.changes || 0), resolved_at: ts };
-      }
-      const existing = db.prepare('SELECT id FROM review_comments WHERE id = ?').get(target);
-      if (!existing) throw new Error(`批注 ${target} 不存在`);
-      db.prepare("UPDATE review_comments SET status = 'resolved', resolved_at = ? WHERE id = ?").run(
-        ts,
-        target
-      );
-      return { id: target, status: 'resolved', resolved_at: ts };
-    })
-  );
-
-  writeSnapshot(repoRoot);
-  return res;
-}
-
-export function removeReviewComment(repoRoot, id) {
-  const cleanId = String(id || '').trim();
-  if (!cleanId) throw new Error('请指定要删除的批注 ID');
-  const res = withDb(repoRoot, (db) =>
-    withTx(db, () => {
-      const existing = db.prepare('SELECT id FROM review_comments WHERE id = ?').get(cleanId);
-      if (!existing) throw new Error(`批注 ${cleanId} 不存在`);
-      db.prepare('DELETE FROM review_comments WHERE id = ?').run(cleanId);
-      return { removed: cleanId };
-    })
-  );
-  writeSnapshot(repoRoot);
-  return res;
-}
-
-export function clearReviewComments(repoRoot, { onlyResolved = false } = {}) {
-  const res = withDb(repoRoot, (db) =>
-    withTx(db, () => {
-      const info = onlyResolved
-        ? db.prepare("DELETE FROM review_comments WHERE status = 'resolved'").run()
-        : db.prepare('DELETE FROM review_comments').run();
-      return { cleared: true, only_resolved: onlyResolved, removed_count: Number(info.changes || 0) };
-    })
-  );
-  writeSnapshot(repoRoot);
-  return res;
 }
