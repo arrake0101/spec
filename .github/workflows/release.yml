@@ -14,6 +14,9 @@ on:
 permissions:
   contents: write
 
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
 jobs:
   prepare:
     name: Verify & Build UI Assets
@@ -106,7 +109,24 @@ jobs:
             --version "${{ needs.prepare.outputs.version }}" \
             --out-dir dist-release
 
-      - name: Native smoke test on ${{ matrix.os }} (${{ matrix.smoke_target }})
+      - name: Native smoke test on Windows (${{ matrix.smoke_target }})
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          VER: ${{ needs.prepare.outputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $SmokeDir = Join-Path $env:RUNNER_TEMP ("spec-smoke-" + [guid]::NewGuid().ToString("N"))
+          $WorkDir = Join-Path $env:RUNNER_TEMP ("spec-work-" + [guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Force -Path $SmokeDir, $WorkDir | Out-Null
+          Expand-Archive -LiteralPath "dist-release/spec_${env:VER}_windows_x64.zip" -DestinationPath $SmokeDir -Force
+          & "$SmokeDir\spec.cmd" --version
+          if ($LASTEXITCODE -ne 0) { throw "spec.cmd --version failed" }
+          & "$SmokeDir\spec.cmd" init --no-git --dir $WorkDir --json
+          if ($LASTEXITCODE -ne 0) { throw "spec.cmd init failed" }
+
+      - name: Native smoke test on Unix (${{ matrix.smoke_target }})
+        if: runner.os != 'Windows'
         shell: bash
         env:
           VER: ${{ needs.prepare.outputs.version }}
@@ -115,16 +135,10 @@ jobs:
           set -euo pipefail
           SMOKE_DIR="$(mktemp -d)"
           WORK_DIR="$(mktemp -d)"
-          if [[ "$SMOKE" == windows-* ]]; then
-            powershell -NoProfile -Command "Expand-Archive -LiteralPath 'dist-release/spec_${VER}_windows_x64.zip' -DestinationPath '$SMOKE_DIR' -Force"
-            cmd.exe //c "$SMOKE_DIR\\spec.cmd --version"
-            cmd.exe //c "$SMOKE_DIR\\spec.cmd init --no-git --dir $WORK_DIR --json"
-          else
-            SUFFIX="${SMOKE//-/_}"
-            tar -xzf "dist-release/spec_${VER}_${SUFFIX}.tar.gz" -C "$SMOKE_DIR"
-            "$SMOKE_DIR/bin/spec" --version
-            "$SMOKE_DIR/bin/spec" init --no-git --dir "$WORK_DIR" --json
-          fi
+          SUFFIX="${SMOKE//-/_}"
+          tar -xzf "dist-release/spec_${VER}_${SUFFIX}.tar.gz" -C "$SMOKE_DIR"
+          "$SMOKE_DIR/bin/spec" --version
+          "$SMOKE_DIR/bin/spec" init --no-git --dir "$WORK_DIR" --json
 
       - name: Upload platform archives
         uses: actions/upload-artifact@v4

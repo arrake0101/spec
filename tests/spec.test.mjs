@@ -42,8 +42,8 @@ import { getSkillReferences, SKILL_MD } from '../src/skills.mjs';
 import { runCli } from '../src/cli.mjs';
 import { runUiCheck, startLocalStaticServer } from '../src/ui-check.mjs';
 
-const PLUGIN_ROOT = 'C:/Users/Arrake/.gemini/config/plugins/spec';
-const PLUGIN_GATE_SCRIPT = `${PLUGIN_ROOT}/hooks/spec-gate.mjs`;
+const PLUGIN_ROOT = path.resolve(import.meta.dirname, '..', 'plugins', 'antigravity');
+const PLUGIN_GATE_SCRIPT = path.join(PLUGIN_ROOT, 'hooks', 'spec-gate.mjs');
 const SPEC_BIN = path.resolve(import.meta.dirname, '..', 'bin', 'spec.mjs');
 const tempDirs = [];
 

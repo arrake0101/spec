@@ -10,6 +10,9 @@ on:
 permissions:
   contents: read
 
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
 jobs:
   verify:
     name: Typecheck, Build UI & Unit Tests (${{ matrix.os }})
@@ -37,14 +40,28 @@ jobs:
       - name: Build workbench UI
         run: npm run build:ui
 
+      - name: Setup Playwright Chromium for ui-check tests
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          git config --global user.name "CI Runner"
+          git config --global user.email "ci@example.com"
+          python3 -m pip install --break-system-packages --quiet playwright || python3 -m pip install --quiet playwright
+          python3 -m playwright install --with-deps chromium
+
       - name: Run unit & CLI test suite
         if: matrix.os == 'ubuntu-latest'
         run: npm test
 
       - name: Smoke-test CLI on ${{ matrix.os }}
-        shell: bash
         run: |
-          node bin/spec.mjs --version
-          TMP_SMOKE="$(mktemp -d)"
-          node bin/spec.mjs init --no-git --dir "$TMP_SMOKE" --json
-          node bin/spec.mjs status --dir "$TMP_SMOKE" --json
+          node --input-type=commonjs -e "
+            const fs = require('node:fs');
+            const os = require('node:os');
+            const path = require('node:path');
+            const { execFileSync } = require('node:child_process');
+            const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spec-ci-smoke-'));
+            execFileSync(process.execPath, ['bin/spec.mjs', '--version'], { stdio: 'inherit' });
+            execFileSync(process.execPath, ['bin/spec.mjs', 'init', '--no-git', '--dir', tmp, '--json'], { stdio: 'inherit' });
+            execFileSync(process.execPath, ['bin/spec.mjs', 'status', '--dir', tmp, '--json'], { stdio: 'inherit' });
+            fs.rmSync(tmp, { recursive: true, force: true });
+          "
